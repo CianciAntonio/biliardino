@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=5" />
+  <link rel="stylesheet" href="styles.css?v=6" />
   <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js" defer></script>
 </head>
 <body>
@@ -276,12 +276,12 @@
           <button type="button" class="btn-primary pvp-full-btn" id="btnCreateRoom">Crea stanza</button>
 
           <div class="room-code-panel hidden" id="hostRoomPanel">
-            <span class="room-label">Codice stanza</span>
+            <button type="button" class="btn-pvp pvp-full-btn" id="btnCopyLink">Copia link di invito</button>
+            <div class="invite-url-preview" id="hostInvitePreview"></div>
             <div class="room-code-row">
-              <code class="room-code" id="hostRoomCode">-----</code>
-              <button type="button" class="btn-secondary btn-sm" id="btnCopyCode">Copia</button>
+              <span class="room-label">Codice: <code class="room-code-inline" id="hostRoomCode">-----</code></span>
+              <button type="button" class="btn-ghost btn-sm" id="btnCopyCode">Copia codice</button>
             </div>
-            <button type="button" class="btn-ghost btn-sm pvp-full-btn" id="btnCopyLink">Copia link di invito</button>
           </div>
         </section>
 
@@ -302,6 +302,29 @@
       <div class="settings-footer">
         <button type="button" class="btn-ghost" id="btnLeavePvp">Torna a vs CPU</button>
         <button type="button" class="btn-primary hidden" id="btnStartPvpMatch">Avvia partita PvP</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Streamlined 1-click Invite Join Overlay (shown automatically when opening ?room=XXXXX) -->
+  <div class="overlay overlay-settings hidden" id="overlayInvite" role="dialog" aria-modal="true" aria-labelledby="inviteHeading">
+    <div class="modal-card invite-card">
+      <div class="brand-tag">INVITO PARTITA PVP</div>
+      <h2 class="modal-title" id="inviteHeading">Sei stato invitato!</h2>
+      <p class="modal-desc invite-desc">
+        Un amico ha aperto una stanza di <strong>Biliardino Classico</strong> e ti aspetta al tavolo.
+      </p>
+      <div class="invite-room-badge">
+        <span class="room-label">Stanza</span>
+        <code id="inviteRoomCode">-----</code>
+      </div>
+      <div class="invite-status" id="inviteStatusBar">
+        <span class="pvp-status-dot idle" id="inviteStatusDot"></span>
+        <span id="inviteStatusText">Premi il pulsante per entrare subito in partita.</span>
+      </div>
+      <div class="stack-actions">
+        <button type="button" class="btn-primary invite-cta" id="btnConfirmJoin">ENTRA IN PARTITA</button>
+        <button type="button" class="btn-ghost" id="btnCancelInvite">Torna al menu principale</button>
       </div>
     </div>
   </div>

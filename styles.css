@@ -565,6 +565,84 @@ html, body {
   color: #ffe066;
 }
 
+.room-code-inline {
+  font-family: var(--font-mono);
+  font-size: 0.95rem;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  color: #ffe066;
+  margin-left: 4px;
+}
+
+.invite-url-preview {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  color: #b6d8d3;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid rgba(45, 212, 191, 0.22);
+  border-radius: 7px;
+  padding: 5px 8px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: center;
+}
+
+.invite-card {
+  width: min(440px, 94vw);
+  text-align: center;
+  padding: 30px 30px 26px;
+}
+
+.invite-desc {
+  margin: 8px auto 18px;
+  max-width: 34ch;
+  line-height: 1.48;
+}
+
+.invite-room-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 18px;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.34);
+  border: 1px dashed rgba(255, 224, 102, 0.5);
+  margin-bottom: 14px;
+}
+
+.invite-room-badge code {
+  font-family: var(--font-mono);
+  font-size: 1.35rem;
+  font-weight: 900;
+  letter-spacing: 0.2em;
+  color: #ffe066;
+}
+
+.invite-status {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  padding: 9px 14px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: #dce6ec;
+}
+
+.invite-cta {
+  padding: 15px 28px;
+  font-size: 1.05rem;
+}
+
+.invite-cta:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
 .pvp-input {
   width: 100%;
   padding: 10px 12px;

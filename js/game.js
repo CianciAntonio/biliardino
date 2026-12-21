@@ -115,12 +115,10 @@ class BiliardinoGame {
     this._syncLegendUI();
     this._syncHudUI();
 
-    // Auto-open PvP lobby if user arrived via ?room=XXXXX invite link
+    // Auto-open streamlined 1-click Invite screen if user arrived via ?room=XXXXX link
     const invitedRoom = getRoomCodeFromUrl();
     if (invitedRoom) {
-      this.el.inputRoomCode.value = invitedRoom;
-      this.openPvpLobby();
-      this._setPvpStatus('connecting', `Codice invito "${invitedRoom}" pronto. Premi "Entra nella stanza".`);
+      this._openInviteScreen(invitedRoom);
     }
 
     // Start fixed-timestep loop
@@ -151,8 +149,15 @@ class BiliardinoGame {
       overlayGameOver: document.getElementById('overlayGameOver'),
       overlaySettings: document.getElementById('overlaySettings'),
       overlayPvp: document.getElementById('overlayPvp'),
+      overlayInvite: document.getElementById('overlayInvite'),
+      inviteRoomCode: document.getElementById('inviteRoomCode'),
+      inviteStatusDot: document.getElementById('inviteStatusDot'),
+      inviteStatusText: document.getElementById('inviteStatusText'),
+      btnConfirmJoin: document.getElementById('btnConfirmJoin'),
+      btnCancelInvite: document.getElementById('btnCancelInvite'),
       hostRoomPanel: document.getElementById('hostRoomPanel'),
       hostRoomCode: document.getElementById('hostRoomCode'),
+      hostInvitePreview: document.getElementById('hostInvitePreview'),
       inputRoomCode: document.getElementById('inputRoomCode'),
       pvpStatusDot: document.getElementById('pvpStatusDot'),
       pvpStatusText: document.getElementById('pvpStatusText'),
@@ -240,9 +245,11 @@ class BiliardinoGame {
     blurClick('btnCopyCode', () => this._copyText(this.network.roomCode, 'Codice copiato!'));
     blurClick('btnCopyLink', () => {
       if (this.network.roomCode) {
-        this._copyText(buildInviteUrl(this.network.roomCode), 'Link di invito copiato!');
+        this._copyInviteLinkWithFeedback(this.network.roomCode);
       }
     });
+    blurClick('btnConfirmJoin', () => this._confirmInviteJoin());
+    blurClick('btnCancelInvite', () => this._cancelInviteScreen());
     this.el.inputRoomCode.addEventListener('input', (e) => {
       e.target.value = normalizeRoomCode(e.target.value);
     });
@@ -615,6 +622,70 @@ class BiliardinoGame {
   _setPvpStatus(status, text) {
     this.el.pvpStatusDot.className = `pvp-status-dot ${status}`;
     this.el.pvpStatusText.textContent = text;
+    if (this.el.inviteStatusDot && this.el.inviteStatusText) {
+      this.el.inviteStatusDot.className = `pvp-status-dot ${status}`;
+      this.el.inviteStatusText.textContent = text;
+    }
+    if (this.el.btnConfirmJoin && !this.el.overlayInvite.classList.contains('hidden')) {
+      if (status === 'connecting') {
+        this.el.btnConfirmJoin.disabled = true;
+        this.el.btnConfirmJoin.textContent = 'CONNESSIONE…';
+      } else if (status === 'connected') {
+        this.el.btnConfirmJoin.disabled = true;
+        this.el.btnConfirmJoin.textContent = 'PRONTO · ATTESA HOST';
+      } else if (status === 'error' || status === 'disconnected') {
+        this.el.btnConfirmJoin.disabled = false;
+        this.el.btnConfirmJoin.textContent = 'RIPROVA';
+      } else {
+        this.el.btnConfirmJoin.disabled = false;
+        this.el.btnConfirmJoin.textContent = 'ENTRA IN PARTITA';
+      }
+    }
+  }
+
+  _openInviteScreen(code) {
+    const clean = normalizeRoomCode(code);
+    this.invitedRoomCode = clean;
+    this.el.inputRoomCode.value = clean;
+    this.el.inviteRoomCode.textContent = clean;
+    this.el.overlayStart.classList.add('hidden');
+    this.el.overlayPvp.classList.add('hidden');
+    this.el.overlayInvite.classList.remove('hidden');
+    this._setPvpStatus('idle', 'Premi il pulsante per entrare subito in partita.');
+  }
+
+  _confirmInviteJoin() {
+    sound.unlock();
+    const code = this.invitedRoomCode || normalizeRoomCode(this.el.inputRoomCode.value);
+    if (!code) return;
+    this.mode = 'pvp-guest';
+    this.network.joinRoom(code);
+  }
+
+  _cancelInviteScreen() {
+    this.invitedRoomCode = '';
+    this.el.inputRoomCode.value = '';
+    this.network.disconnect();
+    this.mode = 'cpu';
+    this.el.overlayInvite.classList.add('hidden');
+    this.el.overlayStart.classList.remove('hidden');
+    try {
+      const cleanUrl = window.location.origin + window.location.pathname;
+      window.history.replaceState({}, '', cleanUrl);
+    } catch {}
+    this._syncHudUI();
+  }
+
+  _copyInviteLinkWithFeedback(code) {
+    const url = buildInviteUrl(code);
+    this._copyText(url, 'Link di invito copiato!');
+    if (this.el.btnCopyLink) {
+      this.el.btnCopyLink.textContent = 'Link copiato! ✓';
+      clearTimeout(this._copyLinkTimer);
+      this._copyLinkTimer = setTimeout(() => {
+        if (this.el.btnCopyLink) this.el.btnCopyLink.textContent = 'Copia link di invito';
+      }, 1800);
+    }
   }
 
   openPvpLobby() {
@@ -688,6 +759,9 @@ class BiliardinoGame {
 
   _onNetRoomReady(code) {
     this.el.hostRoomCode.textContent = code;
+    if (this.el.hostInvitePreview) {
+      this.el.hostInvitePreview.textContent = buildInviteUrl(code);
+    }
     this.el.hostRoomPanel.classList.remove('hidden');
   }
 
@@ -708,6 +782,7 @@ class BiliardinoGame {
     this.el.btnStartPvpMatch.classList.add('hidden');
     if (this.mode !== 'cpu') {
       this.state = 'paused';
+      this.el.overlayInvite.classList.add('hidden');
       this.el.overlayPvp.classList.remove('hidden');
       this._setPvpStatus('disconnected', 'Avversario disconnesso. Puoi creare o raggiungere un’altra stanza.');
     }
@@ -772,6 +847,7 @@ class BiliardinoGame {
       if (msg.type === 'start') {
         this.settings.targetScore = msg.targetScore || this.settings.targetScore;
         this.el.overlayPvp.classList.add('hidden');
+        this.el.overlayInvite.classList.add('hidden');
         this.startNewMatch(true);
       } else if (msg.type === 'snap') {
         this._receiveHostSnapshot(msg);
@@ -1503,8 +1579,13 @@ class BiliardinoGame {
     }
 
     if (this.state !== 'playing' && this.state !== 'kickoff') {
-      if (e.code === 'Enter' && this.state === 'menu') {
-        this.startNewMatch();
+      if (e.code === 'Enter') {
+        if (!this.el.overlayInvite.classList.contains('hidden') && !this.el.btnConfirmJoin.disabled) {
+          e.preventDefault();
+          this._confirmInviteJoin();
+        } else if (this.state === 'menu' && this.el.overlayPvp.classList.contains('hidden')) {
+          this.startNewMatch();
+        }
       }
       return;
     }
