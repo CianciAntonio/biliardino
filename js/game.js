@@ -60,6 +60,8 @@ class BiliardinoGame {
     this.lastSecondRodId = -1;
     this.manualOverrideTimer = 0; // brief grace window when manually overriding Auto-Focus
     this.syncTargetsY = [TABLE.centerY, TABLE.centerY, TABLE.centerY, TABLE.centerY];
+    this.ownShotActive = false;   // true while local player's forward shot is flying past own forward rods
+    this.ownShotFromSlot = -1;
 
     // Mouse tracking (Pointer Lock keeps cursor trapped inside table; anchored fallback otherwise)
     this.mouseActive = false;
@@ -947,6 +949,14 @@ class BiliardinoGame {
           evt.isSuper ? 26 : 18
         );
         this._spawnSparks(evt.x, evt.y, evt.isSuper ? 14 : 6, evt.isSuper ? '#ffe285' : '#e6f2ff', 90, evt.isSuper ? 360 : 220);
+        if (!evt.isBackKick && evt.team === 'red' && typeof evt.rodId === 'number') {
+          const kickedSlot = RED_PLAYER_ROD_IDS.indexOf(evt.rodId);
+          if (kickedSlot >= 0) {
+            this.ownShotActive = true;
+            this.ownShotFromSlot = kickedSlot;
+            this._syncRaisedRods();
+          }
+        }
         if (evt.isBackKick && evt.team === 'red') {
           this._addCallout('TACCO!', evt.x + 24, evt.y - 26, '#a9d6ff');
         }
@@ -1273,6 +1283,8 @@ class BiliardinoGame {
 
     this.rods = createRods();
     this.activePlayerSlot = 2; // Centrocampo
+    this.ownShotActive = false;
+    this.ownShotFromSlot = -1;
     this._syncRaisedRods();
     this._syncTargetsFromRods();
     this.manualOverrideTimer = 0;
@@ -1289,6 +1301,8 @@ class BiliardinoGame {
     this.lastSecondRodId = -1;
     this.manualOverrideTimer = 0; // brief grace window when manually overriding Auto-Focus
     this.syncTargetsY = [TABLE.centerY, TABLE.centerY, TABLE.centerY, TABLE.centerY];
+    this.ownShotActive = false;   // true while local player's forward shot is flying past own forward rods
+    this.ownShotFromSlot = -1;
     this.hitStopTimer = 0;
     this.shakeMag = 0;
     this.shakeCooldown = 0;
@@ -1445,13 +1459,51 @@ class BiliardinoGame {
 
   // --- Controls ---
 
+  _isSlotClearedByOwnShot(slot) {
+    if (!this.ownShotActive || slot <= this.ownShotFromSlot) return true;
+    const ids = this._getLocalRodIds();
+    const rod = this.rods[ids[slot]];
+    if (!rod) return true;
+    // Ball must physically pass beyond this rod before it can drop back down or take Auto-Focus
+    const clearance = TABLE.figureHalfW + TABLE.ballRadius + 16;
+    const passed = (this.ball.x - rod.x) * rod.dir >= clearance;
+    return passed;
+  }
+
+  _updateOwnShotClearance() {
+    if (!this.ownShotActive) return;
+    const localTeam = this._getLocalTeam();
+    const dir = localTeam === 'blue' ? 1 : -1;
+    // Stop protecting the shot once it slows down, reverses, or an opponent touches it
+    if (
+      this.state !== 'playing' ||
+      (this.ball.lastTouchTeam && this.ball.lastTouchTeam !== localTeam) ||
+      this.ball.vx * dir < 240
+    ) {
+      this.ownShotActive = false;
+      this.ownShotFromSlot = -1;
+      this._syncRaisedRods();
+      return;
+    }
+    // Also clear once the ball has passed the most forward rod (Attacco, slot 3)
+    if (this._isSlotClearedByOwnShot(3)) {
+      this.ownShotActive = false;
+      this.ownShotFromSlot = -1;
+    }
+    this._syncRaisedRods();
+  }
+
   _syncRaisedRods() {
-    // Player rods strictly ahead (to the RIGHT on local screen) of the active rod stay automatically raised
-    // so shots from behind (GK, Defense, Midfield) are never blocked by your own forward lines.
+    // Player rods strictly ahead of the active rod stay automatically raised.
+    // While our own forward shot is still flying, also keep any forward rod the ball
+    // hasn't passed yet raised so Auto-Focus NEVER drops a rod in front of our own shot!
     const ids = this._getLocalRodIds();
     for (let slot = 0; slot < ids.length; slot++) {
       const rod = this.rods[ids[slot]];
-      if (rod) rod.raised = slot > this.activePlayerSlot;
+      if (!rod) continue;
+      const aheadOfActive = slot > this.activePlayerSlot;
+      const blockingOwnShot = !this._isSlotClearedByOwnShot(slot);
+      rod.raised = aheadOfActive || blockingOwnShot;
     }
   }
 
@@ -1473,6 +1525,8 @@ class BiliardinoGame {
     let bestScore = Infinity;
 
     for (const slot of [1, 2, 3]) {
+      // Never auto-switch onto a forward rod that our own shot hasn't passed yet!
+      if (!this._isSlotClearedByOwnShot(slot)) continue;
       const rod = this.rods[ids[slot]];
       if (!rod) continue;
       const localDx = (leadX - rod.x) * rod.dir; // >0 = ball in front of rod, <0 = behind
@@ -1494,6 +1548,7 @@ class BiliardinoGame {
   }
 
   _updateAutoRodSelection(dt) {
+    this._updateOwnShotClearance();
     const mode = this.settings.rodSelectMode;
     if (mode !== 'auto' && mode !== 'sync') return;
     if (this.state !== 'playing') return;
@@ -1532,8 +1587,13 @@ class BiliardinoGame {
     }
 
     // Manual selection sets a brief override grace period in Auto-Focus mode
-    if (!isAuto && (this.settings.rodSelectMode === 'auto' || this.settings.rodSelectMode === 'sync')) {
-      this.manualOverrideTimer = 1.15;
+    // and intentionally cancels shot-clearance protection so you can catch your own pass if desired
+    if (!isAuto) {
+      this.ownShotActive = false;
+      this.ownShotFromSlot = -1;
+      if (this.settings.rodSelectMode === 'auto' || this.settings.rodSelectMode === 'sync') {
+        this.manualOverrideTimer = 1.15;
+      }
     }
 
     const activeRod = this.rods[ids[next]];
@@ -2190,8 +2250,17 @@ class BiliardinoGame {
           this.stats.saves++;
           this._addCallout('PARATA!', figX + 24, figY - 24, '#79c2ff');
         }
+        if (!isBackKick && rod.team === this._getLocalTeam()) {
+          const ids = this._getLocalRodIds();
+          const kickedSlot = ids.indexOf(rod.id);
+          if (kickedSlot >= 0) {
+            this.ownShotActive = true;
+            this.ownShotFromSlot = kickedSlot;
+            this._syncRaisedRods();
+          }
+        }
         this._sendHostEvent('kick', {
-          x: figX, y: figY, power, isSuper, isBackKick, team: rod.team, wasSave,
+          rodId: rod.id, x: figX, y: figY, power, isSuper, isBackKick, team: rod.team, wasSave,
         });
       },
       onBlock: ({ rod, figX, figY, intensity, wasSave }) => {
