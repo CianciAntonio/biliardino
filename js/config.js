@@ -121,8 +121,8 @@ export const DEFAULT_SETTINGS = {
   },
   controlProfile: 'pro2hand', // 'pro2hand' | 'classic'
   secondHandTarget: 'gk',     // 'gk' | 'leftOfActive'
-  secondHandSens: 1.0,        // W/S speed multiplier (base is calibrated calm & precise)
-  wheelSwitch: true,
+  secondHandSens: 1.0,        // W/S & wheel speed multiplier
+  wheelMode: 'secondHand',    // 'secondHand' (default: moves GK/2nd hand) | 'switchRod' | 'none'
   mouseMode: 'direct',        // 'direct' | 'relative'
   lockMouse: true,            // Pointer Lock during active match so cursor never leaves table
   sensitivity: 1.0,
@@ -165,7 +165,11 @@ export function loadSettings() {
       if (typeof parsed.secondHandSens === 'number') {
         merged.secondHandSens = Math.min(2.0, Math.max(0.4, parsed.secondHandSens));
       }
-      if (typeof parsed.wheelSwitch === 'boolean') merged.wheelSwitch = parsed.wheelSwitch;
+      if (parsed.wheelMode === 'secondHand' || parsed.wheelMode === 'switchRod' || parsed.wheelMode === 'none') {
+        merged.wheelMode = parsed.wheelMode;
+      } else if (typeof parsed.wheelSwitch === 'boolean') {
+        merged.wheelMode = parsed.wheelSwitch ? 'secondHand' : 'none';
+      }
       if (parsed.mouseMode === 'direct' || parsed.mouseMode === 'relative') {
         merged.mouseMode = parsed.mouseMode;
       }

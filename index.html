@@ -227,7 +227,7 @@
         <span>Tiro indietro</span>
       </div>
       <div class="legend-item" id="legendSecondWrap">
-        <kbd id="legendSecond">W/S</kbd>
+        <kbd id="legendSecond">Rotella / W·S</kbd>
         <span id="legendSecondLabel">Portiere</span>
       </div>
       <div class="legend-item" id="legendStopWrap">
@@ -373,14 +373,18 @@
 
           <div class="setting-row" id="rowSecondHandSens">
             <label for="rangeSecondSens">
-              Sensibilità W/S <strong id="secondSensVal">1.0×</strong>
+              Sensibilità 2ª mano (Rotella / W·S) <strong id="secondSensVal">1.0×</strong>
             </label>
             <input type="range" id="rangeSecondSens" min="0.4" max="2.0" step="0.1" value="1.0" />
           </div>
 
-          <div class="setting-row inline-toggle">
-            <label for="checkWheelSwitch">Rotellina mouse cambia asta</label>
-            <input type="checkbox" id="checkWheelSwitch" checked />
+          <div class="setting-row">
+            <label for="selectWheelMode">Rotellina del mouse</label>
+            <select id="selectWheelMode">
+              <option value="secondHand">Muove seconda mano (Portiere)</option>
+              <option value="switchRod">Cambia asta attiva</option>
+              <option value="none">Disattivata</option>
+            </select>
           </div>
 
           <div class="setting-row">

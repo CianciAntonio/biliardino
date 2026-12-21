@@ -11,7 +11,7 @@ Gioco di biliardino (calcio balilla) sviluppato in **HTML5 / Canvas 2D / JavaScr
 - **Portieri vincolati lungo la porta** con gommini di arresto visibili sulle aste.
 - **Aste avanzate sollevate automaticamente** per tirare dalla difesa/centrocampo senza auto-bloccarsi.
 - **Profili di controllo configurabili (`localStorage`)**:
-  - **Pro 2 Mani *(default)***: `A`/`D` o **rotellina mouse** cambiano asta, `Mouse Y` (con **Pointer Lock** e ancoraggio per asta) scorre l’asta attiva, `W`/`S` muovono indipendentemente la seconda mano (**Portiere** o **Asta a sinistra**), `Shift SX` ammortizza e stoppa la palla sul piede.
+  - **Pro 2 Mani *(default)***: `A`/`D` cambiano asta, `Mouse Y` (con **Pointer Lock** e ancoraggio per asta) scorre l’asta attiva, **rotellina del mouse** *(default)* o `W`/`S` muovono indipendentemente la seconda mano (**Portiere** o **Asta a sinistra**), `Shift SX` ammortizza e stoppa la palla sul piede. *(La rotellina può essere impostata anche per cambiare asta o disattivata).*
   - **Classico**: controllo su singola asta con mouse e tastiera.
 - **Tiri separati (zero hitbox in carica)**:
   - **`Click SX`**: carica e tira in avanti (rilascio).

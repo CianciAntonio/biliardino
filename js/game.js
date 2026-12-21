@@ -56,6 +56,8 @@ class BiliardinoGame {
     this.secondDownHeld = false;
     this.stopHeld = false;
     this.lastWheelSwitchTime = 0;
+    this.secondRodTargetY = null;
+    this.lastSecondRodId = -1;
 
     // Mouse tracking (Pointer Lock keeps cursor trapped inside table; anchored fallback otherwise)
     this.mouseActive = false;
@@ -204,7 +206,7 @@ class BiliardinoGame {
       rowSecondHandSens: document.getElementById('rowSecondHandSens'),
       rangeSecondSens: document.getElementById('rangeSecondSens'),
       secondSensVal: document.getElementById('secondSensVal'),
-      checkWheelSwitch: document.getElementById('checkWheelSwitch'),
+      selectWheelMode: document.getElementById('selectWheelMode'),
       rangeSensitivity: document.getElementById('rangeSensitivity'),
       sensitivityVal: document.getElementById('sensitivityVal'),
       checkLockMouse: document.getElementById('checkLockMouse'),
@@ -332,8 +334,8 @@ class BiliardinoGame {
       this.el.secondSensVal.textContent = `${this.settings.secondHandSens.toFixed(1)}×`;
       saveSettings(this.settings);
     });
-    this.el.checkWheelSwitch.addEventListener('change', (e) => {
-      this.settings.wheelSwitch = e.target.checked;
+    this.el.selectWheelMode.addEventListener('change', (e) => {
+      this.settings.wheelMode = e.target.value;
       this._persistAndRefreshSettings();
     });
     this.el.selectMouseMode.addEventListener('change', (e) => {
@@ -408,7 +410,7 @@ class BiliardinoGame {
     this.el.selectSecondHand.value = this.settings.secondHandTarget;
     this.el.rangeSecondSens.value = String(this.settings.secondHandSens);
     this.el.secondSensVal.textContent = `${this.settings.secondHandSens.toFixed(1)}×`;
-    this.el.checkWheelSwitch.checked = this.settings.wheelSwitch;
+    this.el.selectWheelMode.value = this.settings.wheelMode;
     const isPro = this.settings.controlProfile === 'pro2hand';
     this.el.rowSecondHandTarget.classList.toggle('hidden', !isPro);
     this.el.rowSecondHandSens.classList.toggle('hidden', !isPro);
@@ -529,10 +531,15 @@ class BiliardinoGame {
     this.el.legendQuick.textContent = `${formatBinding(b.rod0)}–${formatBinding(b.rod3)}`;
 
     const isPro = this.settings.controlProfile === 'pro2hand';
-    this.el.legendSecondWrap.classList.toggle('hidden', !isPro);
+    const wMode = this.settings.wheelMode;
+    const secLabel = this.settings.secondHandTarget === 'gk' ? 'Portiere' : '2ª asta';
+    const secKey = wMode === 'secondHand'
+      ? `Rotella / ${formatBinding(b.secondUp)}·${formatBinding(b.secondDown)}`
+      : `${formatBinding(b.secondUp)}/${formatBinding(b.secondDown)}`;
+    this.el.legendSecondWrap.classList.toggle('hidden', !isPro && wMode !== 'secondHand');
     this.el.legendStopWrap.classList.toggle('hidden', !isPro);
-    this.el.legendSecond.textContent = `${formatBinding(b.secondUp)}/${formatBinding(b.secondDown)}`;
-    this.el.legendSecondLabel.textContent = this.settings.secondHandTarget === 'gk' ? 'Portiere' : '2ª asta';
+    this.el.legendSecond.textContent = isPro ? secKey : 'Rotella';
+    this.el.legendSecondLabel.textContent = secLabel;
     this.el.legendStop.textContent = formatBinding(b.stopBall);
 
     const preview = [
@@ -540,8 +547,10 @@ class BiliardinoGame {
       `<span><kbd>${formatBinding(b.shoot)}</kbd> Avanti</span>`,
       `<span><kbd>${formatBinding(b.backShoot)}</kbd> Indietro</span>`,
     ];
+    if (isPro || wMode === 'secondHand') {
+      preview.push(`<span><kbd>${isPro ? secKey : 'Rotella'}</kbd> ${secLabel}</span>`);
+    }
     if (isPro) {
-      preview.push(`<span><kbd>${formatBinding(b.secondUp)}/${formatBinding(b.secondDown)}</kbd> ${this.settings.secondHandTarget === 'gk' ? 'Portiere' : '2ª asta'}</span>`);
       preview.push(`<span><kbd>${formatBinding(b.stopBall)}</kbd> Stop</span>`);
     }
     preview.push(`<span><kbd>${formatBinding(b.shake)}</kbd> Scuoti</span>`);
@@ -1253,6 +1262,8 @@ class BiliardinoGame {
     this.secondDownHeld = false;
     this.stopHeld = false;
     this.lastWheelSwitchTime = 0;
+    this.secondRodTargetY = null;
+    this.lastSecondRodId = -1;
     this.hitStopTimer = 0;
     this.shakeMag = 0;
     this.shakeCooldown = 0;
@@ -1509,7 +1520,7 @@ class BiliardinoGame {
   }
 
   _getSecondHandRodId() {
-    if (this.settings.controlProfile !== 'pro2hand') return -1;
+    if (this.settings.controlProfile !== 'pro2hand' && this.settings.wheelMode !== 'secondHand') return -1;
     const ids = this._getLocalRodIds();
     if (this.settings.secondHandTarget === 'gk') {
       return this.activePlayerSlot === 0 ? -1 : ids[0];
@@ -1519,17 +1530,54 @@ class BiliardinoGame {
 
   _onWheel(e) {
     if (this.listeningAction) return;
-    if (!this.settings.wheelSwitch) return;
+    if (this.settings.wheelMode === 'none') return;
     if (this.state !== 'playing' && this.state !== 'kickoff') return;
     e.preventDefault();
-    const now = performance.now();
-    if (now - this.lastWheelSwitchTime < 75) return;
-    if (Math.abs(e.deltaY) < 4) return;
-    this.lastWheelSwitchTime = now;
     sound.unlock();
-    // Scroll up -> right toward attack (+1), scroll down -> left toward GK (-1)
-    const dir = e.deltaY < 0 ? 1 : -1;
-    this.selectPlayerRodSlot(this.activePlayerSlot + dir, true);
+
+    if (this.settings.wheelMode === 'switchRod') {
+      const now = performance.now();
+      if (now - this.lastWheelSwitchTime < 75) return;
+      if (Math.abs(e.deltaY) < 4) return;
+      this.lastWheelSwitchTime = now;
+      // Scroll up -> right toward attack (+1), scroll down -> left toward GK (-1)
+      const dir = e.deltaY < 0 ? 1 : -1;
+      this.selectPlayerRodSlot(this.activePlayerSlot + dir, true);
+      return;
+    }
+
+    // Default: wheel smoothly moves the second-hand rod (Goalkeeper by default!)
+    const secondRodId = this._getSecondHandRodId();
+    if (secondRodId < 0) return;
+    const rod = this.rods[secondRodId];
+    if (!rod || rod.raised) return;
+
+    // Normalize line/page wheel units to consistent pixel steps (works for mice & trackpads)
+    let rawDy = e.deltaY;
+    if (e.deltaMode === 1) rawDy *= 32;
+    else if (e.deltaMode === 2) rawDy *= 240;
+    rawDy = Math.max(-140, Math.min(140, rawDy));
+    if (rawDy === 0) return;
+
+    const inv = this.settings.invertY ? -1 : 1;
+    const sens = this.settings.secondHandSens || 1.0;
+    // ~28px per classic 100-unit wheel notch -> smooth, ultra-precise goalkeeper control
+    const step = (rawDy / 100) * 28 * sens * inv;
+
+    if (this.lastSecondRodId !== secondRodId || this.secondRodTargetY === null) {
+      this.lastSecondRodId = secondRodId;
+      this.secondRodTargetY = rod.y;
+    }
+
+    const nextTarget = this.secondRodTargetY + step;
+    this.secondRodTargetY = Math.max(rod.minY, Math.min(rod.maxY, nextTarget));
+    if (nextTarget < rod.minY) {
+      rod.bumperFlashTop = 0.85;
+      sound.playBumper(0.45);
+    } else if (nextTarget > rod.maxY) {
+      rod.bumperFlashBot = 0.85;
+      sound.playBumper(0.45);
+    }
   }
 
   _triggerTableShake() {
@@ -1958,17 +2006,25 @@ class BiliardinoGame {
           rod.bumperFlashBot = 1;
           sound.playBumper(Math.min(1, speed / 900));
         }
-      } else if (id === secondRodId && secondMoveDir !== 0 && !rod.raised) {
-        const inv = this.settings.invertY ? -1 : 1;
-        const nextY = rod.y + secondMoveDir * inv * secondSpeed * dt;
-        rod.y = Math.max(rod.minY, Math.min(rod.maxY, nextY));
-        if (rod.y <= rod.minY + 1 && nextY < rod.minY) {
-          rod.bumperFlashTop = 0.85;
-          sound.playBumper(0.5);
-        } else if (rod.y >= rod.maxY - 1 && nextY > rod.maxY) {
-          rod.bumperFlashBot = 0.85;
-          sound.playBumper(0.5);
+      } else if (id === secondRodId && !rod.raised) {
+        if (this.lastSecondRodId !== id || this.secondRodTargetY === null) {
+          this.lastSecondRodId = id;
+          this.secondRodTargetY = rod.y;
         }
+        if (secondMoveDir !== 0) {
+          const inv = this.settings.invertY ? -1 : 1;
+          const nextY = this.secondRodTargetY + secondMoveDir * inv * secondSpeed * dt;
+          this.secondRodTargetY = Math.max(rod.minY, Math.min(rod.maxY, nextY));
+          if (nextY < rod.minY) {
+            rod.bumperFlashTop = 0.85;
+            sound.playBumper(0.5);
+          } else if (nextY > rod.maxY) {
+            rod.bumperFlashBot = 0.85;
+            sound.playBumper(0.5);
+          }
+        }
+        const alphaSecond = 1 - Math.exp(-26 * dt);
+        rod.y += (this.secondRodTargetY - rod.y) * alphaSecond;
       } else {
         // Gentle idle clamp for untouched player rods
         rod.y = Math.max(rod.minY, Math.min(rod.maxY, rod.y));
