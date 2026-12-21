@@ -29,17 +29,17 @@ TABLE.centerY = (TABLE.pitchTop + TABLE.pitchBottom) / 2;
 TABLE.goalTop = TABLE.centerY - TABLE.goalHeight / 2;
 TABLE.goalBottom = TABLE.centerY + TABLE.goalHeight / 2;
 
-// Uniformly spaced 11v11 rod layout (0.130 step = ~156.5px exact gap)
-// paired with figureReach=68 so there are zero X blind spots anywhere on pitch.
+// Uniformly spaced 11v11 rod layout (~164px gap) with GKs tucked tight against the goal line (26.5px)
+// paired with extended figureReach so there are zero X blind spots anywhere on pitch.
 export const ROD_BLUEPRINTS = [
-  { id: 0, team: 'blue', role: 'Portiere',     short: 'P', xNorm: 0.045, offsets: [0],                      playerSlot: 0 },
-  { id: 1, team: 'blue', role: 'Difesa',       short: 'D', xNorm: 0.175, offsets: [-120, 120],              playerSlot: 1 },
-  { id: 2, team: 'red',  role: 'Attacco',      short: 'A', xNorm: 0.305, offsets: [-170, 0, 170],           playerSlot: -1 },
-  { id: 3, team: 'blue', role: 'Centrocampo',  short: 'C', xNorm: 0.435, offsets: [-212, -106, 0, 106, 212], playerSlot: 2 },
-  { id: 4, team: 'red',  role: 'Centrocampo',  short: 'C', xNorm: 0.565, offsets: [-212, -106, 0, 106, 212], playerSlot: -1 },
-  { id: 5, team: 'blue', role: 'Attacco',      short: 'A', xNorm: 0.695, offsets: [-170, 0, 170],           playerSlot: 3 },
-  { id: 6, team: 'red',  role: 'Difesa',       short: 'D', xNorm: 0.825, offsets: [-120, 120],              playerSlot: -1 },
-  { id: 7, team: 'red',  role: 'Portiere',     short: 'P', xNorm: 0.955, offsets: [0],                      playerSlot: -1 },
+  { id: 0, team: 'blue', role: 'Portiere',     short: 'P', xNorm: 0.022, offsets: [0],                      playerSlot: 0 },
+  { id: 1, team: 'blue', role: 'Difesa',       short: 'D', xNorm: 0.159, offsets: [-120, 120],              playerSlot: 1 },
+  { id: 2, team: 'red',  role: 'Attacco',      short: 'A', xNorm: 0.295, offsets: [-170, 0, 170],           playerSlot: -1 },
+  { id: 3, team: 'blue', role: 'Centrocampo',  short: 'C', xNorm: 0.432, offsets: [-212, -106, 0, 106, 212], playerSlot: 2 },
+  { id: 4, team: 'red',  role: 'Centrocampo',  short: 'C', xNorm: 0.568, offsets: [-212, -106, 0, 106, 212], playerSlot: -1 },
+  { id: 5, team: 'blue', role: 'Attacco',      short: 'A', xNorm: 0.705, offsets: [-170, 0, 170],           playerSlot: 3 },
+  { id: 6, team: 'red',  role: 'Difesa',       short: 'D', xNorm: 0.841, offsets: [-120, 120],              playerSlot: -1 },
+  { id: 7, team: 'red',  role: 'Portiere',     short: 'P', xNorm: 0.978, offsets: [0],                      playerSlot: -1 },
 ];
 
 export const PLAYER_ROD_IDS = ROD_BLUEPRINTS
