@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Biliardino Classico — Anteprima Giocabile</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css?v=4" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top HUD -->
+    <header class="hud-bar" aria-label="Punteggio e controlli">
+      <div class="hud-score-cluster">
+        <div class="team-badge team-blue">
+          <span class="team-dot"></span>
+          <span class="team-label">TU</span>
+          <div class="abacus-beads" id="beadsBlue" aria-hidden="true"></div>
+          <span class="score-digit" id="scoreBlue">0</span>
+        </div>
+
+        <div class="hud-center-info">
+          <div class="match-meta">
+            <span id="targetLabel">PRIMO A 5</span>
+            <span class="meta-sep">•</span>
+            <span id="difficultyLabel">MEDIO</span>
+            <span class="meta-sep">•</span>
+            <span id="matchTimer">00:00</span>
+          </div>
+          <div class="rod-indicator" id="rodIndicator" aria-label="Asta selezionata">
+            <button type="button" class="rod-pip" data-rod-slot="0" title="Portiere">P</button>
+            <button type="button" class="rod-pip" data-rod-slot="1" title="Difesa">D</button>
+            <button type="button" class="rod-pip" data-rod-slot="2" title="Centrocampo">C</button>
+            <button type="button" class="rod-pip" data-rod-slot="3" title="Attacco">A</button>
+            <span class="rod-name" id="activeRodName">CENTROCAMPO</span>
+          </div>
+        </div>
+
+        <div class="team-badge team-red">
+          <span class="score-digit" id="scoreRed">0</span>
+          <div class="abacus-beads" id="beadsRed" aria-hidden="true"></div>
+          <span class="team-label">CPU</span>
+          <span class="team-dot"></span>
+        </div>
+      </div>
+
+      <div class="hud-actions">
+        <button type="button" class="icon-btn" id="btnSound" title="Audio attiva/disattiva" aria-label="Attiva o disattiva audio">
+          <svg id="iconSoundOn" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+            <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+            <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+          </svg>
+          <svg id="iconSoundOff" class="hidden" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+            <line x1="23" y1="9" x2="17" y2="15"></line>
+            <line x1="17" y1="9" x2="23" y2="15"></line>
+          </svg>
+        </button>
+        <button type="button" class="icon-btn" id="btnSettings" title="Tasti e impostazioni" aria-label="Apri impostazioni">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+          </svg>
+        </button>
+        <button type="button" class="icon-btn" id="btnRestart" title="Nuova partita" aria-label="Ricomincia partita">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="23 4 23 10 17 10"></polyline>
+            <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+          </svg>
+        </button>
+        <button type="button" class="icon-btn" id="btnFullscreen" title="Schermo intero (F)" aria-label="Attiva o disattiva schermo intero">
+          <svg id="iconFullscreenEnter" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M8 3H5a2 2 0 0 0-2 2v3"></path>
+            <path d="M21 8V5a2 2 0 0 0-2-2h-3"></path>
+            <path d="M3 16v3a2 2 0 0 0 2 2h3"></path>
+            <path d="M16 21h3a2 2 0 0 0 2-2v-3"></path>
+          </svg>
+          <svg id="iconFullscreenExit" class="hidden" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 14h6v6"></path>
+            <path d="M20 10h-6V4"></path>
+            <path d="M14 10l7-7"></path>
+            <path d="M3 21l7-7"></path>
+          </svg>
+        </button>
+        <button type="button" class="icon-btn" id="btnPause" title="Pausa" aria-label="Metti in pausa">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="6" y="4" width="4" height="16"></rect>
+            <rect x="14" y="4" width="4" height="16"></rect>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Table Stage -->
+    <main class="table-stage" id="tableStage">
+      <div class="canvas-frame" id="canvasFrame">
+        <canvas id="gameCanvas" width="1360" height="820" aria-label="Tavolo da biliardino"></canvas>
+
+        <!-- Start Overlay -->
+        <div class="overlay overlay-start" id="overlayStart">
+          <div class="start-card">
+            <div class="brand-tag">ANTEPRIMA LOCALE</div>
+            <h1 class="game-title">BILIARDINO<span>CLASSICO</span></h1>
+            <p class="game-subtitle">
+              Muovi il mouse per scorrere l’asta. <strong>Click SX</strong> carica e tira avanti, <strong>Click DX</strong> carica e tira indietro.
+            </p>
+
+            <div class="quick-options">
+              <div class="option-group">
+                <span class="option-label">Difficoltà CPU</span>
+                <div class="segmented" id="startDifficulty">
+                  <button type="button" data-value="easy">Facile</button>
+                  <button type="button" data-value="medium" class="active">Medio</button>
+                  <button type="button" data-value="hard">Difficile</button>
+                </div>
+              </div>
+              <div class="option-group">
+                <span class="option-label">Vittoria a</span>
+                <div class="segmented" id="startTarget">
+                  <button type="button" data-value="5" class="active">5 gol</button>
+                  <button type="button" data-value="7">7 gol</button>
+                  <button type="button" data-value="10">10 gol</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="start-actions">
+              <button type="button" class="btn-primary" id="btnPlay">GIOCA</button>
+              <button type="button" class="btn-secondary" id="btnStartSettings">Configura tasti</button>
+            </div>
+
+            <div class="start-keys-preview" id="startKeysPreview"></div>
+          </div>
+        </div>
+
+        <!-- Goal Celebration Banner -->
+        <div class="goal-banner hidden" id="goalBanner" aria-live="polite">
+          <div class="goal-text" id="goalText">GOL!</div>
+          <div class="goal-sub" id="goalSub">Azzurri passano in vantaggio</div>
+        </div>
+
+        <!-- Status Toast (Kickoff / Deadlock / Rod notice) -->
+        <div class="stage-toast hidden" id="stageToast"></div>
+
+        <!-- Midfield Kickoff Throw Prompt -->
+        <button type="button" class="kickoff-prompt hidden" id="kickoffPrompt" aria-live="polite">
+          <span class="kickoff-dot"></span>
+          <span id="kickoffPromptText">Premi <kbd id="kickoffKeyBadge">E</kbd> per lanciare la palla</span>
+        </button>
+
+        <!-- Pause Overlay -->
+        <div class="overlay hidden" id="overlayPause">
+          <div class="modal-card compact">
+            <h2 class="modal-title">PAUSA</h2>
+            <p class="modal-desc">La partita è sospesa.</p>
+            <div class="stack-actions">
+              <button type="button" class="btn-primary" id="btnResume">RIPRENDI</button>
+              <button type="button" class="btn-secondary" id="btnPauseSettings">Tasti e impostazioni</button>
+              <button type="button" class="btn-ghost" id="btnPauseRestart">Ricomincia partita</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Match Over Overlay -->
+        <div class="overlay hidden" id="overlayGameOver">
+          <div class="modal-card compact">
+            <div class="brand-tag" id="winnerBadge">PARTITA TERMINATA</div>
+            <h2 class="modal-title" id="winnerTitle">HAI VINTO!</h2>
+            <div class="final-score">
+              <span class="final-blue" id="finalBlue">5</span>
+              <span class="final-sep">—</span>
+              <span class="final-red" id="finalRed">2</span>
+            </div>
+            <div class="stats-grid">
+              <div class="stat-box">
+                <span class="stat-value" id="statShots">0</span>
+                <span class="stat-label">Tiri</span>
+              </div>
+              <div class="stat-box">
+                <span class="stat-value" id="statSaves">0</span>
+                <span class="stat-label">Parate</span>
+              </div>
+              <div class="stat-box">
+                <span class="stat-value" id="statPower">0</span>
+                <span class="stat-label">Super tiri</span>
+              </div>
+              <div class="stat-box">
+                <span class="stat-value" id="statTime">00:00</span>
+                <span class="stat-label">Durata</span>
+              </div>
+            </div>
+            <div class="stack-actions">
+              <button type="button" class="btn-primary" id="btnRematch">RIVINCITA</button>
+              <button type="button" class="btn-secondary" id="btnOverSettings">Impostazioni</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <!-- Bottom Keycap Legend -->
+    <footer class="controls-bar" id="controlsBar" aria-label="Legenda comandi">
+      <div class="legend-item">
+        <kbd id="legendPrev">A</kbd>
+        <span>Asta sx</span>
+      </div>
+      <div class="legend-item">
+        <kbd id="legendNext">D</kbd>
+        <span>Asta dx</span>
+      </div>
+      <div class="legend-item">
+        <kbd>Mouse ↕</kbd>
+        <span>Muovi</span>
+      </div>
+      <div class="legend-item">
+        <kbd id="legendShoot">Click SX</kbd>
+        <span>Tiro avanti</span>
+      </div>
+      <div class="legend-item">
+        <kbd id="legendBackShoot">Click DX</kbd>
+        <span>Tiro indietro</span>
+      </div>
+      <div class="legend-item" id="legendSecondWrap">
+        <kbd id="legendSecond">W/S</kbd>
+        <span id="legendSecondLabel">Portiere</span>
+      </div>
+      <div class="legend-item" id="legendStopWrap">
+        <kbd id="legendStop">Shift</kbd>
+        <span>Stop</span>
+      </div>
+      <div class="legend-item">
+        <kbd id="legendShake">Spazio</kbd>
+        <span>Scuoti</span>
+      </div>
+      <div class="legend-item">
+        <kbd id="legendKickoff">E</kbd>
+        <span>Lancio</span>
+      </div>
+      <div class="legend-item muted">
+        <kbd id="legendQuick">1–4</kbd>
+        <span>Selezione rapida</span>
+      </div>
+      <div class="legend-item right-action">
+        <button type="button" class="link-btn" id="btnFooterSettings">Personalizza tasti</button>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Settings & Keybinds Modal -->
+  <div class="overlay overlay-settings hidden" id="overlaySettings" role="dialog" aria-modal="true" aria-labelledby="settingsHeading">
+    <div class="modal-card settings-card">
+      <div class="settings-header">
+        <div>
+          <h2 class="modal-title" id="settingsHeading">Tasti e Impostazioni</h2>
+          <p class="modal-desc">Clicca su un comando e premi il tasto o il pulsante del mouse che preferisci.</p>
+        </div>
+        <button type="button" class="icon-btn" id="btnCloseSettings" aria-label="Chiudi impostazioni">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+
+      <div class="settings-columns">
+        <section class="settings-section">
+          <h3>Comandi configurabili</h3>
+          <div class="bind-list" id="bindList"></div>
+          <div class="bind-hint" id="bindHint"></div>
+        </section>
+
+        <section class="settings-section">
+          <h3>Controllo e partita</h3>
+
+          <div class="setting-row">
+            <label>Profilo controlli</label>
+            <div class="segmented" id="settingsProfile">
+              <button type="button" data-value="pro2hand">Pro 2 Mani</button>
+              <button type="button" data-value="classic">Classico</button>
+            </div>
+          </div>
+
+          <div class="setting-row" id="rowSecondHandTarget">
+            <label for="selectSecondHand">Seconda mano (W/S)</label>
+            <select id="selectSecondHand">
+              <option value="gk">Portiere (fisso)</option>
+              <option value="leftOfActive">Asta subito a sinistra</option>
+            </select>
+          </div>
+
+          <div class="setting-row" id="rowSecondHandSens">
+            <label for="rangeSecondSens">
+              Sensibilità W/S <strong id="secondSensVal">1.0×</strong>
+            </label>
+            <input type="range" id="rangeSecondSens" min="0.4" max="2.0" step="0.1" value="1.0" />
+          </div>
+
+          <div class="setting-row inline-toggle">
+            <label for="checkWheelSwitch">Rotellina mouse cambia asta</label>
+            <input type="checkbox" id="checkWheelSwitch" checked />
+          </div>
+
+          <div class="setting-row">
+            <label for="selectMouseMode">Modalità movimento mouse</label>
+            <select id="selectMouseMode">
+              <option value="direct">Ancorata (segue dal punto dell’asta)</option>
+              <option value="relative">Relativa (spostamento libero)</option>
+            </select>
+          </div>
+
+          <div class="setting-row">
+            <label for="rangeSensitivity">
+              Sensibilità mouse <strong id="sensitivityVal">1.0×</strong>
+            </label>
+            <input type="range" id="rangeSensitivity" min="0.6" max="2.0" step="0.1" value="1.0" />
+          </div>
+
+          <div class="setting-row inline-toggle">
+            <label for="checkLockMouse">Blocca mouse nel tavolo durante la partita</label>
+            <input type="checkbox" id="checkLockMouse" checked />
+          </div>
+
+          <div class="setting-row inline-toggle">
+            <label for="checkInvertY">Inverti direzione verticale</label>
+            <input type="checkbox" id="checkInvertY" />
+          </div>
+
+          <div class="setting-row inline-toggle">
+            <label for="checkWrapRods">Ciclo aste agli estremi (Portiere ↔ Attacco)</label>
+            <input type="checkbox" id="checkWrapRods" />
+          </div>
+
+          <div class="setting-row inline-toggle">
+            <label for="checkSound">Effetti sonori</label>
+            <input type="checkbox" id="checkSound" checked />
+          </div>
+
+          <div class="setting-row">
+            <label>Difficoltà CPU</label>
+            <div class="segmented" id="settingsDifficulty">
+              <button type="button" data-value="easy">Facile</button>
+              <button type="button" data-value="medium">Medio</button>
+              <button type="button" data-value="hard">Difficile</button>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <label>Gol per vincere</label>
+            <div class="segmented" id="settingsTarget">
+              <button type="button" data-value="5">5</button>
+              <button type="button" data-value="7">7</button>
+              <button type="button" data-value="10">10</button>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <div class="settings-footer">
+        <button type="button" class="btn-ghost" id="btnResetDefaults">Ripristina predefiniti</button>
+        <button type="button" class="btn-primary" id="btnSaveSettings">Chiudi e salva</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="js/game.js"></script>
+</body>
+</html>
