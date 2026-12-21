@@ -4,6 +4,7 @@ import {
   BIND_ACTIONS,
   DIFFICULTY_META,
   PLAYER_ROD_IDS,
+  RED_PLAYER_ROD_IDS,
   TABLE,
   cloneDefaults,
   createRods,
@@ -25,6 +26,12 @@ import {
 } from './physics.js';
 import { FoosballAI } from './ai.js';
 import { BiliardinoRenderer } from './renderer.js';
+import {
+  BiliardinoNetwork,
+  buildInviteUrl,
+  getRoomCodeFromUrl,
+  normalizeRoomCode,
+} from './network.js';
 
 class BiliardinoGame {
   constructor() {
@@ -58,6 +65,28 @@ class BiliardinoGame {
     this.lastClientY = 0;
     this.activeRodTargetY = this.rods[PLAYER_ROD_IDS[this.activePlayerSlot]].y;
 
+    // Network / PvP WebRTC state
+    this.mode = 'cpu'; // 'cpu' | 'pvp-host' | 'pvp-guest'
+    this.network = new BiliardinoNetwork({
+      onStatus: (status, msg) => this._onNetStatus(status, msg),
+      onRoomReady: (code) => this._onNetRoomReady(code),
+      onConnected: (role) => this._onNetConnected(role),
+      onDisconnected: () => this._onNetDisconnected(),
+      onPing: (ms) => this._onNetPing(ms),
+      onMessage: (data) => this._onNetMessage(data),
+    });
+    this.remoteInput = {
+      activeSlot: 2,
+      activeY: TABLE.centerY,
+      secondRodId: 7,
+      secondY: TABLE.centerY,
+      dampening: false,
+    };
+    this.netSnapshot = null; // latest host snapshot received by guest
+    this.lastSnapSent = 0;
+    this.lastInputSent = 0;
+    this.remoteChargingRodId = -1;
+
     // Match state
     this.state = 'menu'; // 'menu' | 'kickoff' | 'playing' | 'goal' | 'paused' | 'gameover'
     this.prevStateBeforeSettings = null;
@@ -86,6 +115,14 @@ class BiliardinoGame {
     this._syncLegendUI();
     this._syncHudUI();
 
+    // Auto-open PvP lobby if user arrived via ?room=XXXXX invite link
+    const invitedRoom = getRoomCodeFromUrl();
+    if (invitedRoom) {
+      this.el.inputRoomCode.value = invitedRoom;
+      this.openPvpLobby();
+      this._setPvpStatus('connecting', `Codice invito "${invitedRoom}" pronto. Premi "Entra nella stanza".`);
+    }
+
     // Start fixed-timestep loop
     this.lastFrameTime = performance.now();
     this.accumulator = 0;
@@ -113,6 +150,20 @@ class BiliardinoGame {
       overlayPause: document.getElementById('overlayPause'),
       overlayGameOver: document.getElementById('overlayGameOver'),
       overlaySettings: document.getElementById('overlaySettings'),
+      overlayPvp: document.getElementById('overlayPvp'),
+      hostRoomPanel: document.getElementById('hostRoomPanel'),
+      hostRoomCode: document.getElementById('hostRoomCode'),
+      inputRoomCode: document.getElementById('inputRoomCode'),
+      pvpStatusDot: document.getElementById('pvpStatusDot'),
+      pvpStatusText: document.getElementById('pvpStatusText'),
+      btnStartPvpMatch: document.getElementById('btnStartPvpMatch'),
+      btnCopyCode: document.getElementById('btnCopyCode'),
+      btnCopyLink: document.getElementById('btnCopyLink'),
+      labelLeft: document.getElementById('labelLeft'),
+      labelRight: document.getElementById('labelRight'),
+      badgeLeft: document.getElementById('badgeLeft'),
+      badgeRight: document.getElementById('badgeRight'),
+      pingBadge: document.getElementById('pingBadge'),
       goalBanner: document.getElementById('goalBanner'),
       goalText: document.getElementById('goalText'),
       goalSub: document.getElementById('goalSub'),
@@ -166,15 +217,41 @@ class BiliardinoGame {
         fn();
       });
     };
-    blurClick('btnPlay', () => this.startNewMatch());
-    blurClick('btnRematch', () => this.startNewMatch());
-    blurClick('btnRestart', () => this.startNewMatch());
-    blurClick('btnPauseRestart', () => this.startNewMatch());
+    blurClick('btnPlay', () => {
+      this._leavePvpToCpu(false);
+      this.startNewMatch();
+    });
+    blurClick('btnRematch', () => this._handleRematch());
+    blurClick('btnRestart', () => this._handleRestart());
+    blurClick('btnPauseRestart', () => this._handleRestart());
     blurClick('btnResume', () => this.resumeGame());
     blurClick('btnPause', () => this.togglePause());
     blurClick('btnSound', () => this.toggleSound());
     blurClick('btnFullscreen', () => this.toggleFullscreen());
-    blurClick('kickoffPrompt', () => this._triggerKickoffLaunch('blue'));
+    blurClick('kickoffPrompt', () => this._triggerKickoffLaunch(this._getLocalTeam()));
+
+    // PvP Lobby controls
+    blurClick('btnOpenPvp', () => this.openPvpLobby());
+    blurClick('btnClosePvp', () => this.closePvpLobby());
+    blurClick('btnLeavePvp', () => this._leavePvpToCpu(true));
+    blurClick('btnCreateRoom', () => this._hostCreateRoom());
+    blurClick('btnJoinRoom', () => this._guestJoinRoom());
+    blurClick('btnStartPvpMatch', () => this._hostStartPvpMatch());
+    blurClick('btnCopyCode', () => this._copyText(this.network.roomCode, 'Codice copiato!'));
+    blurClick('btnCopyLink', () => {
+      if (this.network.roomCode) {
+        this._copyText(buildInviteUrl(this.network.roomCode), 'Link di invito copiato!');
+      }
+    });
+    this.el.inputRoomCode.addEventListener('input', (e) => {
+      e.target.value = normalizeRoomCode(e.target.value);
+    });
+    this.el.inputRoomCode.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        this._guestJoinRoom();
+      }
+    });
 
     document.addEventListener('fullscreenchange', () => this._syncFullscreenUI());
     document.addEventListener('webkitfullscreenchange', () => this._syncFullscreenUI());
@@ -468,13 +545,22 @@ class BiliardinoGame {
   }
 
   _syncHudUI() {
-    this.el.scoreBlue.textContent = String(this.scoreBlue);
-    this.el.scoreRed.textContent = String(this.scoreRed);
+    // Only show CPU difficulty when not in PvP
+    const isPvp = this.mode === 'pvp-host' || this.mode === 'pvp-guest';
+    const isGuest = this.mode === 'pvp-guest';
+    this.el.scoreBlue.textContent = String(isGuest ? this.scoreRed : this.scoreBlue);
+    this.el.scoreRed.textContent = String(isGuest ? this.scoreBlue : this.scoreRed);
+    this.el.labelLeft.textContent = isPvp ? (isGuest ? 'TU' : 'TU') : 'TU';
+    this.el.labelRight.textContent = isPvp ? 'AVV.' : 'CPU';
+    this.el.badgeLeft.className = 'team-badge ' + (isGuest ? 'team-red' : 'team-blue');
+    this.el.badgeRight.className = 'team-badge ' + (isGuest ? 'team-blue' : 'team-red');
     this.el.targetLabel.textContent = `PRIMO A ${this.settings.targetScore}`;
-    this.el.difficultyLabel.textContent = DIFFICULTY_META[this.settings.difficulty].label;
+    this.el.difficultyLabel.textContent = isPvp ? 'PVP ONLINE' : DIFFICULTY_META[this.settings.difficulty].label;
+    this.el.pingBadge.classList.toggle('hidden', !isPvp);
     this.el.matchTimer.textContent = this._formatTime(this.matchTime);
 
-    const activeRod = this.rods[PLAYER_ROD_IDS[this.activePlayerSlot]];
+    const rodIds = this._getLocalRodIds();
+    const activeRod = this.rods[rodIds[this.activePlayerSlot]];
     this.el.activeRodName.textContent = activeRod ? activeRod.role.toUpperCase() : '';
     this.el.rodPips.forEach((pip, idx) => {
       pip.classList.toggle('active', idx === this.activePlayerSlot);
@@ -495,8 +581,10 @@ class BiliardinoGame {
         el.className = 'bead' + (i < score ? ` ${cls}` : '');
       });
     };
-    renderBeads(this.el.beadsBlue, this.scoreBlue, 'filled-blue');
-    renderBeads(this.el.beadsRed, this.scoreRed, 'filled-red');
+    const leftScore = isGuest ? this.scoreRed : this.scoreBlue;
+    const rightScore = isGuest ? this.scoreBlue : this.scoreRed;
+    renderBeads(this.el.beadsBlue, leftScore, isGuest ? 'filled-red' : 'filled-blue');
+    renderBeads(this.el.beadsRed, rightScore, isGuest ? 'filled-blue' : 'filled-red');
   }
 
   _formatTime(sec) {
@@ -512,6 +600,468 @@ class BiliardinoGame {
     this.toastTimer = duration;
   }
 
+  // --- Helpers for local vs mirrored Guest perspective ---
+
+  _getLocalTeam() {
+    return this.mode === 'pvp-guest' ? 'red' : 'blue';
+  }
+
+  _getLocalRodIds() {
+    return this.mode === 'pvp-guest' ? RED_PLAYER_ROD_IDS : PLAYER_ROD_IDS;
+  }
+
+  // --- PvP Lobby & WebRTC Handlers ---
+
+  _setPvpStatus(status, text) {
+    this.el.pvpStatusDot.className = `pvp-status-dot ${status}`;
+    this.el.pvpStatusText.textContent = text;
+  }
+
+  openPvpLobby() {
+    sound.unlock();
+    this._releasePointerLock();
+    if (this.state === 'playing' || this.state === 'kickoff') {
+      this.state = 'paused';
+    }
+    this.el.overlayPvp.classList.remove('hidden');
+  }
+
+  closePvpLobby() {
+    this.el.overlayPvp.classList.add('hidden');
+    if (this.mode === 'cpu' && this.state === 'paused') {
+      this.el.overlayPause.classList.remove('hidden');
+    }
+  }
+
+  _leavePvpToCpu(showStart = true) {
+    this.network.disconnect();
+    this.mode = 'cpu';
+    this.netSnapshot = null;
+    this.remoteChargingRodId = -1;
+    this.el.overlayPvp.classList.add('hidden');
+    this.el.hostRoomPanel.classList.add('hidden');
+    this.el.btnStartPvpMatch.classList.add('hidden');
+    if (showStart) {
+      this.state = 'menu';
+      this.el.overlayPause.classList.add('hidden');
+      this.el.overlayGameOver.classList.add('hidden');
+      this.el.goalBanner.classList.add('hidden');
+      this.el.kickoffPrompt.classList.add('hidden');
+      this.el.overlayStart.classList.remove('hidden');
+      this._syncHudUI();
+    }
+  }
+
+  _hostCreateRoom() {
+    sound.unlock();
+    this.mode = 'pvp-host';
+    this.el.btnStartPvpMatch.classList.add('hidden');
+    this.el.hostRoomPanel.classList.remove('hidden');
+    const code = this.network.createRoom();
+    this.el.hostRoomCode.textContent = code || '-----';
+  }
+
+  _guestJoinRoom() {
+    sound.unlock();
+    const code = normalizeRoomCode(this.el.inputRoomCode.value);
+    this.el.inputRoomCode.value = code;
+    this.mode = 'pvp-guest';
+    this.el.hostRoomPanel.classList.add('hidden');
+    this.el.btnStartPvpMatch.classList.add('hidden');
+    this.network.joinRoom(code);
+  }
+
+  _copyText(text, successMsg) {
+    if (!text) return;
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(text)
+        .then(() => this._showToast(successMsg, 1.3))
+        .catch(() => this._showToast(text, 2.2));
+    } else {
+      this._showToast(text, 2.2);
+    }
+  }
+
+  _onNetStatus(status, message) {
+    this._setPvpStatus(status, message || 'Pronto.');
+  }
+
+  _onNetRoomReady(code) {
+    this.el.hostRoomCode.textContent = code;
+    this.el.hostRoomPanel.classList.remove('hidden');
+  }
+
+  _onNetConnected(role) {
+    if (role === 'host') {
+      this.mode = 'pvp-host';
+      this.el.btnStartPvpMatch.classList.remove('hidden');
+      this._setPvpStatus('connected', 'Avversario connesso! Premi "Avvia partita PvP".');
+    } else {
+      this.mode = 'pvp-guest';
+      this._setPvpStatus('connected', 'Connesso! In attesa che l’Host avvii la partita…');
+    }
+  }
+
+  _onNetDisconnected() {
+    this._releasePointerLock();
+    this._showToast('Avversario disconnesso!', 2.4);
+    this.el.btnStartPvpMatch.classList.add('hidden');
+    if (this.mode !== 'cpu') {
+      this.state = 'paused';
+      this.el.overlayPvp.classList.remove('hidden');
+      this._setPvpStatus('disconnected', 'Avversario disconnesso. Puoi creare o raggiungere un’altra stanza.');
+    }
+  }
+
+  _onNetPing(ms) {
+    this.el.pingBadge.textContent = `${ms} ms`;
+  }
+
+  _hostStartPvpMatch() {
+    if (this.mode !== 'pvp-host' || !this.network.connected) return;
+    this.el.overlayPvp.classList.add('hidden');
+    this.network.send({
+      type: 'start',
+      targetScore: this.settings.targetScore,
+    });
+    this.startNewMatch();
+  }
+
+  _handleRestart() {
+    if (this.mode === 'pvp-host') {
+      this._hostStartPvpMatch();
+    } else if (this.mode === 'pvp-guest') {
+      this.network.send({ type: 'action', action: 'restart' });
+    } else {
+      this.startNewMatch();
+    }
+  }
+
+  _handleRematch() {
+    if (this.mode === 'pvp-host') {
+      this._hostStartPvpMatch();
+    } else if (this.mode === 'pvp-guest') {
+      this.network.send({ type: 'action', action: 'restart' });
+      this._showToast('Richiesta rivincita inviata…', 1.4);
+    } else {
+      this.startNewMatch();
+    }
+  }
+
+  _onNetMessage(msg) {
+    if (msg.type === 'full') {
+      this._setPvpStatus('error', 'La stanza è già piena (1 vs 1).');
+      this.network.disconnect(true);
+      return;
+    }
+
+    if (this.mode === 'pvp-host') {
+      if (msg.type === 'input') {
+        this.remoteInput.activeSlot = Math.max(0, Math.min(3, Number(msg.slot) || 0));
+        this.remoteInput.activeY = Number(msg.y) || TABLE.centerY;
+        this.remoteInput.secondRodId = Number(msg.secondRodId);
+        this.remoteInput.secondY = Number(msg.secondY) || TABLE.centerY;
+        this.remoteInput.dampening = !!msg.damp;
+      } else if (msg.type === 'action') {
+        this._handleRemoteGuestAction(msg.action);
+      }
+      return;
+    }
+
+    if (this.mode === 'pvp-guest') {
+      if (msg.type === 'start') {
+        this.settings.targetScore = msg.targetScore || this.settings.targetScore;
+        this.el.overlayPvp.classList.add('hidden');
+        this.startNewMatch(true);
+      } else if (msg.type === 'snap') {
+        this._receiveHostSnapshot(msg);
+      } else if (msg.type === 'evt') {
+        this._handleHostEvent(msg);
+      }
+    }
+  }
+
+  _handleRemoteGuestAction(action) {
+    const redSlot = this.remoteInput.activeSlot;
+    const redRodId = RED_PLAYER_ROD_IDS[redSlot];
+    const rod = this.rods[redRodId];
+    if (!rod) return;
+
+    if (action === 'chargeFwd' && (this.state === 'playing' || this.state === 'kickoff')) {
+      if (rod.state !== 'swing' && rod.state !== 'backSwing') {
+        rod.state = 'charging';
+        rod.charge = 0.06;
+        this.remoteChargingRodId = redRodId;
+      }
+    } else if (action === 'chargeBack' && (this.state === 'playing' || this.state === 'kickoff')) {
+      if (rod.state !== 'swing' && rod.state !== 'backSwing') {
+        rod.state = 'backCharging';
+        rod.charge = 0.06;
+        this.remoteChargingRodId = redRodId;
+      }
+    } else if (action === 'release') {
+      if (this.remoteChargingRodId >= 0) {
+        releaseRodShot(this.rods[this.remoteChargingRodId]);
+        this.remoteChargingRodId = -1;
+      }
+    } else if (action === 'cancel') {
+      if (this.remoteChargingRodId >= 0) {
+        cancelRodCharge(this.rods[this.remoteChargingRodId]);
+        this.remoteChargingRodId = -1;
+      }
+    } else if (action === 'shake') {
+      if (this.state === 'playing' && this.shakeCooldown <= 0) {
+        this._triggerTableShake();
+      }
+    } else if (action === 'kickoff') {
+      if (this.state === 'kickoff' && this.kickoffOwner === 'red') {
+        this._triggerKickoffLaunch('red');
+      }
+    } else if (action === 'restart') {
+      this._hostStartPvpMatch();
+    }
+  }
+
+  _receiveHostSnapshot(snap) {
+    this.netSnapshot = snap;
+    if (snap.m) {
+      const m = snap.m;
+      const prevState = this.state;
+      this.scoreBlue = m.sb;
+      this.scoreRed = m.sr;
+      this.matchTime = m.t;
+      this.kickoffOwner = m.ko;
+      if (m.ts) this.settings.targetScore = m.ts;
+      if (m.s !== 'paused' && prevState !== 'paused') {
+        this.state = m.s;
+      }
+      this._syncKickoffPrompt();
+      this._syncHudUI();
+    }
+  }
+
+  _handleHostEvent(evt) {
+    switch (evt.name) {
+      case 'kick': {
+        sound.playKick(evt.power, evt.isSuper);
+        this._spawnRing(
+          evt.x, evt.y,
+          evt.isSuper ? '#ffdc6e' : (evt.isBackKick ? '#9fd3ff' : '#ffffff'),
+          evt.isSuper ? 26 : 18
+        );
+        this._spawnSparks(evt.x, evt.y, evt.isSuper ? 14 : 6, evt.isSuper ? '#ffe285' : '#e6f2ff', 90, evt.isSuper ? 360 : 220);
+        if (evt.isBackKick && evt.team === 'red') {
+          this._addCallout('TACCO!', evt.x + 24, evt.y - 26, '#a9d6ff');
+        }
+        if (evt.isSuper) {
+          this.shakeMag = Math.max(this.shakeMag, 6.5);
+          if (evt.team === 'red') {
+            this.stats.powerShots++;
+            this._addCallout('SUPER TIRO!', evt.x - 34, evt.y - 26, '#ffe066');
+          }
+        }
+        if (evt.wasSave && evt.team === 'red') {
+          this.stats.saves++;
+          this._addCallout('PARATA!', evt.x - 24, evt.y - 24, '#79c2ff');
+        }
+        break;
+      }
+      case 'block': {
+        sound.playBlock(evt.intensity);
+        if (evt.intensity > 0.35) this._spawnSparks(evt.x, evt.y, 4, '#dfe8ee', 40, 140);
+        if (evt.wasSave && evt.team === 'red') {
+          this.stats.saves++;
+          this._addCallout('PARATA!', evt.x - 22, evt.y - 22, '#79c2ff');
+        }
+        break;
+      }
+      case 'trap': {
+        sound.playStopTrap();
+        this._spawnRing(evt.x, evt.y, '#4ade80', 16);
+        if (evt.team === 'red') {
+          this._addCallout('STOP!', evt.x - 22, evt.y - 22, '#86efac');
+          if (evt.wasSave) this.stats.saves++;
+        }
+        break;
+      }
+      case 'wall':
+        sound.playWallHit(evt.intensity);
+        break;
+      case 'post':
+        sound.playPostClang(evt.intensity);
+        this._spawnSparks(evt.x, evt.y, 6, '#e6eef5', 60, 190);
+        if (evt.intensity > 0.5) this.shakeMag = Math.max(this.shakeMag, 4.5);
+        break;
+      case 'shake':
+        sound.playTableShake();
+        this.shakeMag = Math.max(this.shakeMag, 14);
+        this._spawnRing(evt.x, evt.y, '#e8d8b0', 22);
+        this._spawnSparks(evt.x, evt.y, 8, '#f0e4c8', 60, 180);
+        this._showToast('Colpo al tavolo!', 0.7);
+        break;
+      case 'kickoff':
+        sound.playKickoff();
+        this.el.kickoffPrompt.classList.add('hidden');
+        this._spawnRing(TABLE.centerX, TABLE.centerY, '#ffe066', 28);
+        this._spawnSparks(TABLE.centerX, TABLE.centerY, 10, '#fff2b2', 70, 210);
+        this._showToast(evt.msg || 'Lancio a centrocampo!', 1.0);
+        break;
+      case 'goal': {
+        this.scoreBlue = evt.sb;
+        this.scoreRed = evt.sr;
+        this.kickoffOwner = evt.ko;
+        const guestScored = evt.team === 'red';
+        this.el.goalBanner.className = 'goal-banner ' + (guestScored ? 'red' : 'blue');
+        this.el.goalText.textContent = guestScored ? 'GOL!' : 'GOL AVVERSARIO';
+        this.el.goalSub.textContent = guestScored ? 'Grande punto per te!' : 'L’avversario segna!';
+        this.el.goalBanner.classList.remove('hidden');
+        this._spawnConfetti(evt.team);
+        this.shakeMag = 10;
+        sound.playGoal(guestScored);
+        this._syncHudUI();
+        break;
+      }
+      case 'kickoffWait':
+        this.el.goalBanner.classList.add('hidden');
+        this.state = 'kickoff';
+        this.kickoffOwner = evt.ko;
+        this._syncKickoffPrompt();
+        break;
+      case 'gameover':
+        this.scoreBlue = evt.sb;
+        this.scoreRed = evt.sr;
+        this.matchTime = evt.t;
+        this._finishMatch();
+        break;
+      default:
+        break;
+    }
+  }
+
+  _sendHostEvent(name, payload = {}) {
+    if (this.mode === 'pvp-host' && this.network.connected) {
+      this.network.send({ type: 'evt', name, ...payload });
+    }
+  }
+
+  _sendHostSnapshot() {
+    if (this.mode !== 'pvp-host' || !this.network.connected) return;
+    const snap = {
+      type: 'snap',
+      b: [
+        Math.round(this.ball.x * 10) / 10,
+        Math.round(this.ball.y * 10) / 10,
+        Math.round(this.ball.vx),
+        Math.round(this.ball.vy),
+      ],
+      r: this.rods.map((rod) => [
+        Math.round(rod.y * 10) / 10,
+        Math.round(rod.angle * 1000) / 1000,
+        rod.state,
+        Math.round(rod.charge * 100) / 100,
+        rod.raised ? 1 : 0,
+        rod.dampening ? 1 : 0,
+      ]),
+      m: {
+        s: this.state,
+        sb: this.scoreBlue,
+        sr: this.scoreRed,
+        t: this.matchTime,
+        ko: this.kickoffOwner,
+        ts: this.settings.targetScore,
+      },
+    };
+    this.network.send(snap);
+  }
+
+  _sendGuestInput() {
+    if (this.mode !== 'pvp-guest' || !this.network.connected) return;
+    const localIds = RED_PLAYER_ROD_IDS;
+    const activeRod = this.rods[localIds[this.activePlayerSlot]];
+    const secondId = this._getSecondHandRodId();
+    const secondRod = secondId >= 0 ? this.rods[secondId] : null;
+    this.network.send({
+      type: 'input',
+      slot: this.activePlayerSlot,
+      y: activeRod ? Math.round(activeRod.y * 10) / 10 : TABLE.centerY,
+      secondRodId: secondId,
+      secondY: secondRod ? Math.round(secondRod.y * 10) / 10 : TABLE.centerY,
+      damp: !!activeRod?.dampening,
+    });
+  }
+
+  _updateRemoteGuestRods(dt) {
+    const activeSlot = this.remoteInput.activeSlot;
+    const activeRodId = RED_PLAYER_ROD_IDS[activeSlot];
+    const secondRodId = this.remoteInput.secondRodId;
+
+    for (let slot = 0; slot < RED_PLAYER_ROD_IDS.length; slot++) {
+      const id = RED_PLAYER_ROD_IDS[slot];
+      const rod = this.rods[id];
+      const prevY = rod.y;
+      rod.raised = slot > activeSlot;
+      rod.dampening = this.remoteInput.dampening && id === activeRodId &&
+        rod.state !== 'charging' && rod.state !== 'backCharging';
+
+      if (id === activeRodId) {
+        const target = Math.max(rod.minY, Math.min(rod.maxY, this.remoteInput.activeY));
+        rod.y += (target - rod.y) * (1 - Math.exp(-38 * dt));
+      } else if (id === secondRodId && !rod.raised) {
+        const target = Math.max(rod.minY, Math.min(rod.maxY, this.remoteInput.secondY));
+        rod.y += (target - rod.y) * (1 - Math.exp(-32 * dt));
+      }
+      rod.velY = dt > 0 ? (rod.y - prevY) / dt : 0;
+    }
+  }
+
+  _interpolateGuestFromSnapshot(dt) {
+    const snap = this.netSnapshot;
+    if (!snap) return;
+
+    const alphaBall = 1 - Math.exp(-26 * dt);
+    const alphaRod = 1 - Math.exp(-28 * dt);
+
+    if (snap.b) {
+      const [bx, by, bvx, bvy] = snap.b;
+      // Gentle dead-reckoning interpolation so fast shots look silky
+      this.ball.vx = bvx;
+      this.ball.vy = bvy;
+      const dist = Math.hypot(bx - this.ball.x, by - this.ball.y);
+      if (dist > 140) {
+        this.ball.x = bx;
+        this.ball.y = by;
+      } else {
+        this.ball.x += (bx - this.ball.x) * alphaBall;
+        this.ball.y += (by - this.ball.y) * alphaBall;
+      }
+      updateBallTrail(this.ball, dt);
+    }
+
+    const localIds = new Set(RED_PLAYER_ROD_IDS);
+    const activeLocalId = RED_PLAYER_ROD_IDS[this.activePlayerSlot];
+    const secondLocalId = this._getSecondHandRodId();
+
+    if (snap.r) {
+      for (let i = 0; i < this.rods.length; i++) {
+        const sr = snap.r[i];
+        if (!sr) continue;
+        const rod = this.rods[i];
+        const [ry, rangle, rstate, rcharge, rraised, rdamp] = sr;
+        const isLocallyDriven = localIds.has(i) && (i === activeLocalId || i === secondLocalId);
+        if (!isLocallyDriven) {
+          rod.y += (ry - rod.y) * alphaRod;
+        }
+        rod.angle += (rangle - rod.angle) * alphaRod;
+        rod.state = rstate;
+        rod.charge = rcharge;
+        rod.raised = !!rraised;
+        const targetRaise = rod.raised ? 1 : 0;
+        rod.raiseBlend += (targetRaise - rod.raiseBlend) * Math.min(1, dt * 16);
+        if (!isLocallyDriven) rod.dampening = !!rdamp;
+      }
+    }
+  }
+
   // --- State transitions ---
 
   _syncKickoffPrompt() {
@@ -521,18 +1071,27 @@ class BiliardinoGame {
       return;
     }
     this.el.kickoffPrompt.classList.remove('hidden');
-    if (this.kickoffOwner === 'blue') {
+    const localTeam = this._getLocalTeam();
+    if (this.kickoffOwner === localTeam) {
       this.el.kickoffPrompt.classList.remove('cpu');
       const key = formatBinding(this.settings.bindings.kickoff);
       this.el.kickoffPromptText.innerHTML = `Premi <kbd>${key}</kbd> per lanciare la palla`;
     } else {
       this.el.kickoffPrompt.classList.add('cpu');
-      this.el.kickoffPromptText.textContent = 'Lancio della CPU…';
+      this.el.kickoffPromptText.textContent =
+        this.mode === 'cpu' ? 'Lancio della CPU…' : 'Lancio dell’avversario…';
     }
   }
 
   _triggerKickoffLaunch(actor) {
     if (this.state !== 'kickoff') return;
+    if (this.mode === 'pvp-guest') {
+      if (actor === 'red' && this.kickoffOwner === 'red') {
+        this.network.send({ type: 'action', action: 'kickoff' });
+        this._requestPointerLock();
+      }
+      return;
+    }
     if (actor && actor !== this.kickoffOwner) return;
 
     sound.unlock();
@@ -544,6 +1103,7 @@ class BiliardinoGame {
     this._spawnSparks(TABLE.centerX, TABLE.centerY, 10, '#fff2b2', 70, 210);
     sound.playKickoff();
     this._showToast('Lancio a centrocampo!', 1.0);
+    this._sendHostEvent('kickoff', { msg: 'Lancio a centrocampo!' });
   }
 
   _requestPointerLock() {
@@ -579,7 +1139,7 @@ class BiliardinoGame {
 
     if (lockedNow) {
       this.manualUnlockPending = false;
-      const activeRod = this.rods[PLAYER_ROD_IDS[this.activePlayerSlot]];
+      const activeRod = this.rods[this._getLocalRodIds()[this.activePlayerSlot]];
       if (activeRod) this.activeRodTargetY = activeRod.y;
       return;
     }
@@ -594,7 +1154,7 @@ class BiliardinoGame {
     this.manualUnlockPending = false;
   }
 
-  startNewMatch() {
+  startNewMatch(fromNetwork = false) {
     sound.unlock();
     this.scoreBlue = 0;
     this.scoreRed = 0;
@@ -602,14 +1162,15 @@ class BiliardinoGame {
     this.stats = { shots: 0, saves: 0, powerShots: 0 };
     this.particles = [];
     this.callouts = [];
-    this.kickoffOwner = 'blue'; // player throws the opening kickoff
+    this.kickoffOwner = 'blue'; // Host (Blue) throws the opening kickoff
 
     this.rods = createRods();
     this.activePlayerSlot = 2; // Centrocampo
     this._syncRaisedRods();
-    this.activeRodTargetY = this.rods[PLAYER_ROD_IDS[this.activePlayerSlot]].y;
+    this.activeRodTargetY = this.rods[this._getLocalRodIds()[this.activePlayerSlot]].y;
     this.hasLastClientY = false;
     this.chargingRodId = -1;
+    this.remoteChargingRodId = -1;
     this.shootInputHeld = false;
     this.backShootInputHeld = false;
     this.secondUpHeld = false;
@@ -623,20 +1184,30 @@ class BiliardinoGame {
     this.lastFrameTime = performance.now();
     this.ai.reset();
 
+    this.remoteInput = {
+      activeSlot: 2,
+      activeY: TABLE.centerY,
+      secondRodId: 7,
+      secondY: TABLE.centerY,
+      dampening: false,
+    };
+
     this.el.overlayStart.classList.add('hidden');
     this.el.overlayPause.classList.add('hidden');
     this.el.overlayGameOver.classList.add('hidden');
     this.el.goalBanner.classList.add('hidden');
 
     this._startKickoff('blue');
-    this._requestPointerLock();
+    if (this.mode !== 'pvp-guest' || fromNetwork) {
+      this._requestPointerLock();
+    }
     this._syncHudUI();
   }
 
   _startKickoff(owner) {
     this.state = 'kickoff';
     this.kickoffOwner = owner;
-    this.stateTimer = owner === 'red' ? 1.15 : 0; // CPU auto-launches after brief readable pause
+    this.stateTimer = (this.mode === 'cpu' && owner === 'red') ? 1.15 : 0; // CPU auto-launches only in vs CPU
     this.ball.x = TABLE.centerX;
     this.ball.y = TABLE.centerY;
     this.ball.vx = 0;
@@ -646,6 +1217,9 @@ class BiliardinoGame {
     this.ball.stallTimer = 0;
     this.el.goalBanner.classList.add('hidden');
     this._syncKickoffPrompt();
+    if (this.mode === 'pvp-host') {
+      this._sendHostEvent('kickoffWait', { ko: owner });
+    }
   }
 
   togglePause() {
@@ -759,33 +1333,40 @@ class BiliardinoGame {
   // --- Controls ---
 
   _syncRaisedRods() {
-    // Player rods strictly to the RIGHT of the active rod stay automatically raised
+    // Player rods strictly ahead (to the RIGHT on local screen) of the active rod stay automatically raised
     // so shots from behind (GK, Defense, Midfield) are never blocked by your own forward lines.
-    for (const id of PLAYER_ROD_IDS) {
-      const rod = this.rods[id];
-      rod.raised = rod.playerSlot > this.activePlayerSlot;
+    const ids = this._getLocalRodIds();
+    for (let slot = 0; slot < ids.length; slot++) {
+      const rod = this.rods[ids[slot]];
+      if (rod) rod.raised = slot > this.activePlayerSlot;
     }
   }
 
   selectPlayerRodSlot(slot, playAudio = false) {
-    const max = PLAYER_ROD_IDS.length - 1;
+    const ids = this._getLocalRodIds();
+    const max = ids.length - 1;
     let next = slot;
     if (this.settings.wrapRods) {
-      next = ((slot % PLAYER_ROD_IDS.length) + PLAYER_ROD_IDS.length) % PLAYER_ROD_IDS.length;
+      next = ((slot % ids.length) + ids.length) % ids.length;
     } else {
       next = Math.max(0, Math.min(max, slot));
     }
 
-    const activeRod = this.rods[PLAYER_ROD_IDS[next]];
+    const activeRod = this.rods[ids[next]];
     if (next === this.activePlayerSlot) {
-      // Gentle visual bump even at the boundary
       activeRod.handlePulse = 0.7;
       return;
     }
 
     // Cancel any charge on previous rod cleanly so controls stay predictable
-    const prevRod = this.rods[PLAYER_ROD_IDS[this.activePlayerSlot]];
-    if (prevRod && (prevRod.state === 'charging' || prevRod.state === 'backCharging')) {
+    const prevRod = this.rods[ids[this.activePlayerSlot]];
+    if (this.mode === 'pvp-guest') {
+      if (this.shootInputHeld || this.backShootInputHeld) {
+        this.network.send({ type: 'action', action: 'cancel' });
+        this.shootInputHeld = false;
+        this.backShootInputHeld = false;
+      }
+    } else if (prevRod && (prevRod.state === 'charging' || prevRod.state === 'backCharging')) {
       cancelRodCharge(prevRod);
       this.chargingRodId = -1;
       this.shootInputHeld = false;
@@ -801,6 +1382,7 @@ class BiliardinoGame {
     this.activeRodTargetY = activeRod.y;
     this.hasLastClientY = false;
 
+    if (this.mode === 'pvp-guest') this._sendGuestInput();
     if (playAudio) sound.playRodSwitch();
     this._syncHudUI();
   }
@@ -808,10 +1390,18 @@ class BiliardinoGame {
   _beginCharge(isBackward = false) {
     if (this.state !== 'playing' && this.state !== 'kickoff') return;
     sound.unlock();
-    const rodId = PLAYER_ROD_IDS[this.activePlayerSlot];
+    const rodId = this._getLocalRodIds()[this.activePlayerSlot];
     const rod = this.rods[rodId];
     if (!rod) return;
     if (rod.state === 'swing' || rod.state === 'backSwing') return;
+
+    if (this.mode === 'pvp-guest') {
+      this.network.send({ type: 'action', action: isBackward ? 'chargeBack' : 'chargeFwd' });
+      this.chargingRodId = rodId;
+      this.shootInputHeld = !isBackward;
+      this.backShootInputHeld = isBackward;
+      return;
+    }
 
     rod.state = isBackward ? 'backCharging' : 'charging';
     rod.charge = 0.06;
@@ -826,6 +1416,14 @@ class BiliardinoGame {
   }
 
   _releaseActiveShot() {
+    if (this.mode === 'pvp-guest') {
+      if (this.chargingRodId >= 0) {
+        this.network.send({ type: 'action', action: 'release' });
+        this.chargingRodId = -1;
+        this.stats.shots++;
+      }
+      return;
+    }
     if (this.chargingRodId < 0) return;
     const rod = this.rods[this.chargingRodId];
     this.chargingRodId = -1;
@@ -836,10 +1434,11 @@ class BiliardinoGame {
 
   _getSecondHandRodId() {
     if (this.settings.controlProfile !== 'pro2hand') return -1;
+    const ids = this._getLocalRodIds();
     if (this.settings.secondHandTarget === 'gk') {
-      return this.activePlayerSlot === 0 ? -1 : PLAYER_ROD_IDS[0];
+      return this.activePlayerSlot === 0 ? -1 : ids[0];
     }
-    return this.activePlayerSlot > 0 ? PLAYER_ROD_IDS[this.activePlayerSlot - 1] : -1;
+    return this.activePlayerSlot > 0 ? ids[this.activePlayerSlot - 1] : -1;
   }
 
   _onWheel(e) {
@@ -859,6 +1458,10 @@ class BiliardinoGame {
 
   _triggerTableShake() {
     if (this.state !== 'playing') return;
+    if (this.mode === 'pvp-guest') {
+      this.network.send({ type: 'action', action: 'shake' });
+      return;
+    }
     if (this.shakeCooldown > 0) return;
     this.shakeCooldown = TABLE.shakeCooldown;
     const pos = shakeTableBall(this.ball, this.rods);
@@ -867,6 +1470,7 @@ class BiliardinoGame {
     this._spawnRing(pos.x, pos.y, '#e8d8b0', 22);
     this._spawnSparks(pos.x, pos.y, 8, '#f0e4c8', 60, 180);
     this._showToast('Colpo al tavolo!', 0.7);
+    this._sendHostEvent('shake', { x: pos.x, y: pos.y });
   }
 
   _onKeyDown(e) {
@@ -907,9 +1511,9 @@ class BiliardinoGame {
 
     sound.unlock();
 
-    if (e.code === b.kickoff && this.state === 'kickoff' && this.kickoffOwner === 'blue') {
+    if (e.code === b.kickoff && this.state === 'kickoff' && this.kickoffOwner === this._getLocalTeam()) {
       e.preventDefault();
-      this._triggerKickoffLaunch('blue');
+      this._triggerKickoffLaunch(this._getLocalTeam());
       return;
     }
 
@@ -970,7 +1574,7 @@ class BiliardinoGame {
     const rect = this.canvas.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
 
-    const activeRod = this.rods[PLAYER_ROD_IDS[this.activePlayerSlot]];
+    const activeRod = this.rods[this._getLocalRodIds()[this.activePlayerSlot]];
     if (!activeRod) return;
 
     // Only move active rod while actually in active play / kickoff
@@ -1125,16 +1729,16 @@ class BiliardinoGame {
 
     if (scoringTeam === 'blue') {
       this.scoreBlue++;
-      this.kickoffOwner = 'red'; // CPU conceded -> CPU launches next kickoff
+      this.kickoffOwner = 'red'; // Red conceded -> Red launches next kickoff
       this.el.goalBanner.className = 'goal-banner blue';
       this.el.goalText.textContent = 'GOL!';
-      this.el.goalSub.textContent = 'Punto per gli Azzurri!';
+      this.el.goalSub.textContent = this.mode === 'cpu' ? 'Punto per gli Azzurri!' : 'Punto per te!';
     } else {
       this.scoreRed++;
-      this.kickoffOwner = 'blue'; // Player conceded -> Player launches next kickoff
+      this.kickoffOwner = 'blue'; // Blue conceded -> Blue launches next kickoff
       this.el.goalBanner.className = 'goal-banner red';
-      this.el.goalText.textContent = 'GOL CPU';
-      this.el.goalSub.textContent = 'I Rossi segnano!';
+      this.el.goalText.textContent = this.mode === 'cpu' ? 'GOL CPU' : 'GOL AVVERSARIO';
+      this.el.goalSub.textContent = this.mode === 'cpu' ? 'I Rossi segnano!' : 'L’avversario segna!';
     }
 
     this.el.goalBanner.classList.remove('hidden');
@@ -1142,22 +1746,36 @@ class BiliardinoGame {
     this.shakeMag = 10;
     sound.playGoal(scoringTeam === 'blue');
     this._syncHudUI();
+    this._sendHostEvent('goal', {
+      team: scoringTeam,
+      sb: this.scoreBlue,
+      sr: this.scoreRed,
+      ko: this.kickoffOwner,
+    });
   }
 
   _finishMatch() {
     this.state = 'gameover';
     this._releasePointerLock();
     this.el.goalBanner.classList.add('hidden');
-    const won = this.scoreBlue > this.scoreRed;
+    const localTeam = this._getLocalTeam();
+    const myScore = localTeam === 'blue' ? this.scoreBlue : this.scoreRed;
+    const oppScore = localTeam === 'blue' ? this.scoreRed : this.scoreBlue;
+    const won = myScore > oppScore;
     this.el.winnerBadge.textContent = won ? 'VITTORIA!' : 'SCONFITTA';
-    this.el.winnerTitle.textContent = won ? 'HAI VINTO LA PARTITA!' : 'VINCE LA CPU';
-    this.el.finalBlue.textContent = String(this.scoreBlue);
-    this.el.finalRed.textContent = String(this.scoreRed);
+    this.el.winnerTitle.textContent = won
+      ? 'HAI VINTO LA PARTITA!'
+      : (this.mode === 'cpu' ? 'VINCE LA CPU' : 'VINCE L’AVVERSARIO');
+    this.el.finalBlue.textContent = String(myScore);
+    this.el.finalRed.textContent = String(oppScore);
     this.el.statShots.textContent = String(this.stats.shots);
     this.el.statSaves.textContent = String(this.stats.saves);
     this.el.statPower.textContent = String(this.stats.powerShots);
     this.el.statTime.textContent = this._formatTime(this.matchTime);
     this.el.overlayGameOver.classList.remove('hidden');
+    if (this.mode === 'pvp-host') {
+      this._sendHostEvent('gameover', { sb: this.scoreBlue, sr: this.scoreRed, t: this.matchTime });
+    }
   }
 
   // --- Main loop ---
@@ -1173,7 +1791,16 @@ class BiliardinoGame {
     }
 
     if (this.state !== 'paused') {
-      if (this.hitStopTimer > 0) {
+      if (this.mode === 'pvp-guest') {
+        if (this.state === 'playing' || this.state === 'kickoff') {
+          this._updatePlayerRods(rawDt);
+          if (now - this.lastInputSent >= 18) {
+            this.lastInputSent = now;
+            this._sendGuestInput();
+          }
+        }
+        this._interpolateGuestFromSnapshot(rawDt);
+      } else if (this.hitStopTimer > 0) {
         this.hitStopTimer -= rawDt;
       } else {
         const fixedDt = 1 / 120;
@@ -1185,6 +1812,10 @@ class BiliardinoGame {
           substeps++;
         }
       }
+      if (this.mode === 'pvp-host' && now - this.lastSnapSent >= 28) {
+        this.lastSnapSent = now;
+        this._sendHostSnapshot();
+      }
       this._updateEffects(rawDt);
     }
 
@@ -1194,32 +1825,35 @@ class BiliardinoGame {
     const shakeX = this.shakeMag > 0.2 ? (Math.random() - 0.5) * this.shakeMag : 0;
     const shakeY = this.shakeMag > 0.2 ? (Math.random() - 0.5) * this.shakeMag : 0;
 
+    const localIds = this._getLocalRodIds();
     this.renderer.render({
       rods: this.rods,
       ball: this.ball,
-      activePlayerRodId: PLAYER_ROD_IDS[this.activePlayerSlot],
+      activePlayerRodId: localIds[this.activePlayerSlot],
       secondPlayerRodId: this._getSecondHandRodId(),
-      activeAiRodId: this.ai.activeRodId,
+      activeAiRodId: this.mode === 'cpu' ? this.ai.activeRodId : -1,
       particles: this.particles,
       callouts: this.callouts,
       shakeX,
       shakeY,
       time: this.elapsedTime,
       state: this.state,
+      mirrorView: this.mode === 'pvp-guest',
     });
 
     requestAnimationFrame(this._loop);
   }
 
   _updatePlayerRods(dt) {
-    const activeRodId = PLAYER_ROD_IDS[this.activePlayerSlot];
+    const localIds = this._getLocalRodIds();
+    const activeRodId = localIds[this.activePlayerSlot];
     const secondRodId = this._getSecondHandRodId();
     const isPro = this.settings.controlProfile === 'pro2hand';
     const secondMoveDir = (this.secondDownHeld ? 1 : 0) - (this.secondUpHeld ? 1 : 0);
     // Calmer, much more controllable W/S speed for precise goalkeeper positioning
     const secondSpeed = 340 * (this.settings.secondHandSens || 1.0);
 
-    for (const id of PLAYER_ROD_IDS) {
+    for (const id of localIds) {
       const rod = this.rods[id];
       const prevY = rod.y;
 
@@ -1265,11 +1899,15 @@ class BiliardinoGame {
   _fixedUpdate(dt) {
     const callbacks = {
       onChargeTick: (c) => sound.playChargeTick(c),
-      onWallHit: (intensity) => sound.playWallHit(intensity),
+      onWallHit: (intensity) => {
+        sound.playWallHit(intensity);
+        if (intensity > 0.16) this._sendHostEvent('wall', { intensity });
+      },
       onPostHit: (intensity, px, py) => {
         sound.playPostClang(intensity);
         this._spawnSparks(px, py, 6, '#e6eef5', 60, 190);
         if (intensity > 0.5) this.shakeMag = Math.max(this.shakeMag, 4.5);
+        this._sendHostEvent('post', { intensity, x: px, y: py });
       },
       onKick: ({ rod, figX, figY, power, isSuper, isBackKick, wasSave }) => {
         sound.playKick(power, isSuper);
@@ -1299,6 +1937,9 @@ class BiliardinoGame {
           this.stats.saves++;
           this._addCallout('PARATA!', figX + 24, figY - 24, '#79c2ff');
         }
+        this._sendHostEvent('kick', {
+          x: figX, y: figY, power, isSuper, isBackKick, team: rod.team, wasSave,
+        });
       },
       onBlock: ({ rod, figX, figY, intensity, wasSave }) => {
         sound.playBlock(intensity);
@@ -1309,6 +1950,7 @@ class BiliardinoGame {
           this.stats.saves++;
           this._addCallout('PARATA!', figX + 22, figY - 22, '#79c2ff');
         }
+        this._sendHostEvent('block', { x: figX, y: figY, intensity, team: rod.team, wasSave });
       },
       onTrap: ({ rod, figX, figY, wasSave }) => {
         sound.playStopTrap();
@@ -1317,6 +1959,7 @@ class BiliardinoGame {
           this._addCallout('STOP!', figX + 22, figY - 22, '#86efac');
           if (wasSave) this.stats.saves++;
         }
+        this._sendHostEvent('trap', { x: figX, y: figY, team: rod.team, wasSave });
       },
       onGoal: (team) => this._handleGoal(team),
       onDeadlock: () => {
@@ -1324,6 +1967,7 @@ class BiliardinoGame {
         this._spawnRing(TABLE.centerX, TABLE.centerY, '#ffe066', 24);
         this._showToast('Palla bloccata — rimessa a centrocampo!', 1.4);
         sound.playKickoff();
+        this._sendHostEvent('kickoff', { msg: 'Palla bloccata — rimessa a centrocampo!' });
       },
     };
 
@@ -1352,9 +1996,13 @@ class BiliardinoGame {
 
     if (this.state === 'kickoff') {
       this._updatePlayerRods(dt);
-      this.ai.update(dt, this.ball, this.rods, this.settings.difficulty);
+      if (this.mode === 'pvp-host') {
+        this._updateRemoteGuestRods(dt);
+      } else {
+        this.ai.update(dt, this.ball, this.rods, this.settings.difficulty);
+      }
       stepRodAngles(this.rods, dt, callbacks);
-      if (this.kickoffOwner === 'red') {
+      if (this.mode === 'cpu' && this.kickoffOwner === 'red') {
         this.stateTimer -= dt;
         if (this.stateTimer <= 0) {
           this._triggerKickoffLaunch('red');
@@ -1366,7 +2014,11 @@ class BiliardinoGame {
     if (this.state === 'playing') {
       this.matchTime += dt;
       this._updatePlayerRods(dt);
-      this.ai.update(dt, this.ball, this.rods, this.settings.difficulty);
+      if (this.mode === 'pvp-host') {
+        this._updateRemoteGuestRods(dt);
+      } else {
+        this.ai.update(dt, this.ball, this.rods, this.settings.difficulty);
+      }
       stepRodAngles(this.rods, dt, callbacks);
       stepPhysics(this.ball, this.rods, dt, true, callbacks);
       updateBallTrail(this.ball, dt);

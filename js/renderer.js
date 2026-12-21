@@ -380,11 +380,17 @@ export class BiliardinoRenderer {
     shakeY,
     time,
     state,
+    mirrorView = false,
   }) {
     const ctx = this.ctx;
+    this.mirrorView = !!mirrorView;
     ctx.save();
     ctx.clearRect(0, 0, TABLE.width, TABLE.height);
     ctx.translate(shakeX, shakeY);
+    if (this.mirrorView) {
+      ctx.translate(TABLE.width, 0);
+      ctx.scale(-1, 1);
+    }
 
     // 1. Static cached wood & pitch layer
     ctx.drawImage(this.bgCanvas, 0, 0);
@@ -706,7 +712,7 @@ export class BiliardinoRenderer {
     }
 
     // Raised indicator chevron on handles of lifted rods
-    if (isBlue && !isPlayerActive && rod.raiseBlend > 0.4) {
+    if (!isPlayerActive && rod.raiseBlend > 0.4) {
       ctx.strokeStyle = 'rgba(200, 228, 255, 0.72)';
       ctx.lineWidth = 2;
       ctx.lineCap = 'round';
@@ -718,19 +724,16 @@ export class BiliardinoRenderer {
       ctx.stroke();
     }
 
-    // Small letter badge on active Blue handle (or teal second-hand handle)
-    if (isPlayerActive) {
-      ctx.fillStyle = '#fff';
-      ctx.font = '800 11px Outfit, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(rod.short, x, handleY + handleH / 2 + 1);
-    } else if (isSecondHand) {
-      ctx.fillStyle = '#e6fffb';
-      ctx.font = '800 10px Outfit, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(rod.short, x, handleY + handleH / 2 + 1);
+    // Small letter badge on active handle (or teal second-hand handle)
+    if (isPlayerActive || isSecondHand) {
+      this._drawUprightText(
+        ctx,
+        rod.short,
+        x,
+        handleY + handleH / 2 + 1,
+        isPlayerActive ? '800 11px Outfit, sans-serif' : '800 10px Outfit, sans-serif',
+        isPlayerActive ? '#fff' : '#e6fffb'
+      );
     }
 
     // Subtle steel end cap on opposite rail
@@ -919,8 +922,27 @@ export class BiliardinoRenderer {
     ctx.restore();
   }
 
+  _drawUprightText(ctx, text, x, y, font, fillStyle, strokeStyle = null, lineWidth = 0) {
+    ctx.save();
+    ctx.translate(x, y);
+    if (this.mirrorView) ctx.scale(-1, 1);
+    ctx.font = font;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    if (strokeStyle && lineWidth > 0) {
+      ctx.strokeStyle = strokeStyle;
+      ctx.lineWidth = lineWidth;
+      ctx.strokeText(text, 0, 0);
+    }
+    ctx.fillStyle = fillStyle;
+    ctx.fillText(text, 0, 0);
+    ctx.restore();
+  }
+
   _drawStopBadge(ctx, rod) {
-    const bx = rod.id === 0 || rod.x - 58 < TABLE.pitchLeft ? rod.x + 52 : rod.x - 42;
+    const dir = rod.dir || 1;
+    const isGk = rod.role === 'Portiere';
+    const bx = isGk ? rod.x + dir * 52 : rod.x - dir * 42;
     const by = Math.max(TABLE.pitchTop + 26, Math.min(TABLE.pitchBottom - 26, rod.y));
     ctx.save();
     ctx.fillStyle = 'rgba(10, 26, 18, 0.86)';
@@ -929,11 +951,7 @@ export class BiliardinoRenderer {
     ctx.strokeStyle = '#4ade80';
     ctx.lineWidth = 1.6;
     ctx.stroke();
-    ctx.fillStyle = '#bbf7d0';
-    ctx.font = '800 10px Outfit, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('STOP', bx, by + 0.5);
+    this._drawUprightText(ctx, 'STOP', bx, by + 0.5, '800 10px Outfit, sans-serif', '#bbf7d0');
     ctx.restore();
   }
 
@@ -941,11 +959,12 @@ export class BiliardinoRenderer {
     const p = rod.charge;
     const isMax = p >= 0.92;
     const isBack = rod.state === 'backCharging';
+    const dir = rod.dir || 1;
     const barW = 8;
     const barH = 66;
-    // Flip charge bar to the right side for the goalkeeper so it never overlaps the goal line
-    const flipRight = rod.id === 0 || rod.x - 58 < TABLE.pitchLeft;
-    const bx = flipRight ? rod.x + 44 : rod.x - 36;
+    // Flip charge bar toward pitch center for goalkeepers so it never overlaps the goal line
+    const isGk = rod.role === 'Portiere';
+    const bx = (isGk ? rod.x + dir * 44 : rod.x - dir * 36) - barW / 2;
     const by = Math.max(TABLE.pitchTop + 14, Math.min(TABLE.pitchBottom - barH - 14, rod.y - barH / 2));
 
     // Background track
@@ -975,8 +994,9 @@ export class BiliardinoRenderer {
     this._roundRect(ctx, bx, by + (barH - fillH), barW, fillH, 4);
     ctx.fill();
 
-    // Direction chevron hint (forward `>` or backward `<`)
+    // Direction chevron hint relative to rod.dir (forward -> opponent goal, backward -> own goal)
     const arrowY = rod.y;
+    const sign = isBack ? -dir : dir;
     ctx.strokeStyle = isBack
       ? (isMax ? '#a5f3fc' : `rgba(145, 225, 255, ${0.5 + p * 0.45})`)
       : (isMax ? '#ffe066' : `rgba(255, 230, 160, ${0.45 + p * 0.45})`);
@@ -984,17 +1004,10 @@ export class BiliardinoRenderer {
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     ctx.beginPath();
-    if (isBack) {
-      const arrowX = rod.x - 28 - p * 10;
-      ctx.moveTo(arrowX + 6, arrowY - 8);
-      ctx.lineTo(arrowX - 3, arrowY);
-      ctx.lineTo(arrowX + 6, arrowY + 8);
-    } else {
-      const arrowX = rod.x + 28 + p * 10;
-      ctx.moveTo(arrowX - 6, arrowY - 8);
-      ctx.lineTo(arrowX + 3, arrowY);
-      ctx.lineTo(arrowX - 6, arrowY + 8);
-    }
+    const arrowX = rod.x + sign * (28 + p * 10);
+    ctx.moveTo(arrowX - sign * 6, arrowY - 8);
+    ctx.lineTo(arrowX + sign * 3, arrowY);
+    ctx.lineTo(arrowX - sign * 6, arrowY + 8);
     ctx.stroke();
     ctx.restore();
   }
@@ -1031,14 +1044,16 @@ export class BiliardinoRenderer {
       const alpha = Math.min(1, (c.life / c.maxLife) * 1.4);
       ctx.save();
       ctx.globalAlpha = alpha;
-      ctx.font = '900 18px Outfit, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.strokeStyle = 'rgba(0, 0, 0, 0.72)';
-      ctx.lineWidth = 4;
-      ctx.strokeText(c.text, c.x, c.y);
-      ctx.fillStyle = c.color || '#ffe28a';
-      ctx.fillText(c.text, c.x, c.y);
+      this._drawUprightText(
+        ctx,
+        c.text,
+        c.x,
+        c.y,
+        '900 18px Outfit, sans-serif',
+        c.color || '#ffe28a',
+        'rgba(0, 0, 0, 0.72)',
+        4
+      );
       ctx.restore();
     }
   }

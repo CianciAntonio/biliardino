@@ -446,6 +446,7 @@ html, body {
 }
 
 .btn-primary,
+.btn-pvp,
 .btn-secondary,
 .btn-ghost {
   font-family: var(--font-ui);
@@ -455,6 +456,165 @@ html, body {
   padding: 12px 26px;
   cursor: pointer;
   transition: transform 0.1s ease, filter 0.15s ease, background 0.15s ease, border-color 0.15s ease;
+}
+
+.btn-pvp {
+  background: linear-gradient(180deg, #2dd4bf, #0d9488);
+  border: 1px solid #99f6e4;
+  color: #06211e;
+  font-size: 0.94rem;
+  box-shadow: 0 10px 24px rgba(20, 184, 166, 0.34);
+}
+
+.btn-pvp:hover {
+  filter: brightness(1.09);
+}
+
+.btn-pvp:active {
+  transform: scale(0.97);
+}
+
+.btn-sm {
+  padding: 7px 14px;
+  font-size: 0.8rem;
+  border-radius: 9px;
+}
+
+.ping-badge {
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(45, 212, 191, 0.14);
+  border: 1px solid rgba(45, 212, 191, 0.38);
+  color: #5eead4;
+}
+
+.pvp-card {
+  width: min(720px, 95vw);
+  text-align: left;
+  padding: 24px 28px;
+}
+
+.pvp-columns {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  margin-top: 6px;
+}
+
+.pvp-box {
+  padding: 16px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pvp-box h3 {
+  font-size: 0.88rem;
+  font-weight: 800;
+  color: var(--accent-gold);
+}
+
+.pvp-note {
+  font-size: 0.8rem;
+  line-height: 1.4;
+  color: var(--text-muted);
+}
+
+.pvp-full-btn {
+  width: 100%;
+  justify-content: center;
+}
+
+.room-code-panel {
+  margin-top: 4px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.32);
+  border: 1px dashed rgba(255, 224, 102, 0.45);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.room-label,
+.pvp-input-label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.room-code-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.room-code {
+  font-family: var(--font-mono);
+  font-size: 1.55rem;
+  font-weight: 800;
+  letter-spacing: 0.22em;
+  color: #ffe066;
+}
+
+.pvp-input {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(0, 0, 0, 0.38);
+  color: #fff;
+  font-family: var(--font-mono);
+  font-size: 1.15rem;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  text-align: center;
+}
+
+.pvp-input:focus {
+  outline: none;
+  border-color: #2dd4bf;
+  box-shadow: 0 0 0 3px rgba(45, 212, 191, 0.25);
+}
+
+.pvp-status-bar {
+  margin-top: 16px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.86rem;
+  font-weight: 600;
+}
+
+.pvp-status-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.pvp-status-dot.idle { background: #64748b; }
+.pvp-status-dot.waiting,
+.pvp-status-dot.connecting { background: #facc15; box-shadow: 0 0 10px #facc15; }
+.pvp-status-dot.connected { background: #22c55e; box-shadow: 0 0 10px #22c55e; }
+.pvp-status-dot.error,
+.pvp-status-dot.disconnected { background: #ef4444; box-shadow: 0 0 10px #ef4444; }
+
+@media (max-width: 720px) {
+  .pvp-columns { grid-template-columns: 1fr; }
 }
 
 .btn-primary {

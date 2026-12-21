@@ -50,6 +50,9 @@ export const RED_ROD_IDS = ROD_BLUEPRINTS
   .filter((r) => r.team === 'red')
   .map((r) => r.id);
 
+// Red rods ordered from Red's own perspective: Portiere (7) -> Difesa (6) -> Centrocampo (4) -> Attacco (2)
+export const RED_PLAYER_ROD_IDS = [7, 6, 4, 2];
+
 export const DIFFICULTY_META = {
   easy: {
     label: 'FACILE',
