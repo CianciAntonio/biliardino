@@ -2,7 +2,8 @@
 
 Gioco di biliardino (calcio balilla) sviluppato in **HTML5 / Canvas 2D / JavaScript ES Modules**, senza build step, con modalità **vs CPU** e **PvP Online 1v1 via WebRTC (PeerJS)**.
 
-🎮 **Gioca online (GitHub Pages)**: https://cianciantonio.github.io/biliardino/
+🎮 **Gioca online (Cloudflare Pages)**: https://calcio-balilla.pages.dev  
+🔁 Mirror (GitHub Pages): https://cianciantonio.github.io/biliardino/
 
 ## Funzionalità principali
 - **PvP Online 1v1 (WebRTC / PeerJS)**: crea una stanza con codice o link di invito (`?room=XXXXX`). Architettura **host-authoritative** a `120 Hz` con **visuale specchiata** per l’Ospite (entrambi i giocatori vedono la propria squadra a sinistra attaccando verso destra con gli stessi tasti!).
