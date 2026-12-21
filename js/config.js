@@ -120,6 +120,7 @@ export const DEFAULT_SETTINGS = {
     fullscreen: 'KeyF',
   },
   controlProfile: 'pro2hand', // 'pro2hand' | 'classic'
+  rodSelectMode: 'auto',      // 'auto' (Auto-Focus) | 'sync' (Arcade tutte insieme) | 'manual' (A/D)
   secondHandTarget: 'gk',     // 'gk' | 'leftOfActive'
   secondHandSens: 1.0,        // W/S & wheel speed multiplier
   wheelMode: 'secondHand',    // 'secondHand' (default: moves GK/2nd hand) | 'switchRod' | 'none'
@@ -158,6 +159,9 @@ export function loadSettings() {
       }
       if (parsed.controlProfile === 'pro2hand' || parsed.controlProfile === 'classic') {
         merged.controlProfile = parsed.controlProfile;
+      }
+      if (parsed.rodSelectMode === 'auto' || parsed.rodSelectMode === 'sync' || parsed.rodSelectMode === 'manual') {
+        merged.rodSelectMode = parsed.rodSelectMode;
       }
       if (parsed.secondHandTarget === 'gk' || parsed.secondHandTarget === 'leftOfActive') {
         merged.secondHandTarget = parsed.secondHandTarget;

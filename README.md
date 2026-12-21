@@ -9,7 +9,10 @@ Gioco di biliardino (calcio balilla) sviluppato in **HTML5 / Canvas 2D / JavaScr
 - **PvP Online 1v1 (WebRTC / PeerJS)**: crea una stanza con codice o link di invito (`?room=XXXXX`). Architettura **host-authoritative** a `120 Hz` con **visuale specchiata** per l’Ospite (entrambi i giocatori vedono la propria squadra a sinistra attaccando verso destra con gli stessi tasti!).
 - **Tavolo classico 11 vs 11 (8 aste)** con spaziatura uniforme, copertura totale del campo senza punti ciechi e rampe angolari in salita con gravità reale verso il centro.
 - **Portieri vincolati lungo la porta** con gommini di arresto visibili sulle aste.
-- **Aste avanzate sollevate automaticamente** per tirare dalla difesa/centrocampo senza auto-bloccarsi.
+- **Modalità selezione aste configurabili**:
+  - **Auto-Focus sulla palla *(default)***: seleziona automaticamente Difesa, Centrocampo o Attacco in base alla palla (bloccata durante carica/Stop, con override manuale `A`/`D` o `1`–`4`), lasciando il **Portiere** sempre pronto su **Rotellina / `W`·`S`**.
+  - **Arcade (tutte insieme)**: muovi Difesa, Centrocampo e Attacco simultaneamente col mouse, Portiere indipendente su Rotellina/`W`·`S`.
+  - **Manuale (`A`/`D` / `1`–`4`)**: controllo manuale classico asta per asta.
 - **Profili di controllo configurabili (`localStorage`)**:
   - **Pro 2 Mani *(default)***: `A`/`D` cambiano asta, `Mouse Y` (con **Pointer Lock** e ancoraggio per asta) scorre l’asta attiva, **rotellina del mouse** *(default)* o `W`/`S` muovono indipendentemente la seconda mano (**Portiere** o **Asta a sinistra**), `Shift SX` ammortizza e stoppa la palla sul piede. *(La rotellina può essere impostata anche per cambiare asta o disattivata).*
   - **Classico**: controllo su singola asta con mouse e tastiera.

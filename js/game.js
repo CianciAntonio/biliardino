@@ -58,6 +58,8 @@ class BiliardinoGame {
     this.lastWheelSwitchTime = 0;
     this.secondRodTargetY = null;
     this.lastSecondRodId = -1;
+    this.manualOverrideTimer = 0; // brief grace window when manually overriding Auto-Focus
+    this.syncTargetsY = [TABLE.centerY, TABLE.centerY, TABLE.centerY, TABLE.centerY];
 
     // Mouse tracking (Pointer Lock keeps cursor trapped inside table; anchored fallback otherwise)
     this.mouseActive = false;
@@ -82,6 +84,7 @@ class BiliardinoGame {
       activeY: TABLE.centerY,
       secondRodId: 7,
       secondY: TABLE.centerY,
+      syncYs: null,
       dampening: false,
     };
     this.netSnapshot = null; // latest host snapshot received by guest
@@ -201,6 +204,7 @@ class BiliardinoGame {
       bindList: document.getElementById('bindList'),
       bindHint: document.getElementById('bindHint'),
       selectMouseMode: document.getElementById('selectMouseMode'),
+      selectRodMode: document.getElementById('selectRodMode'),
       selectSecondHand: document.getElementById('selectSecondHand'),
       rowSecondHandTarget: document.getElementById('rowSecondHandTarget'),
       rowSecondHandSens: document.getElementById('rowSecondHandSens'),
@@ -325,6 +329,12 @@ class BiliardinoGame {
     });
 
     // Settings inputs
+    this.el.selectRodMode.addEventListener('change', (e) => {
+      this.settings.rodSelectMode = e.target.value;
+      this.manualOverrideTimer = 0;
+      this._syncTargetsFromRods();
+      this._persistAndRefreshSettings();
+    });
     this.el.selectSecondHand.addEventListener('change', (e) => {
       this.settings.secondHandTarget = e.target.value;
       this._persistAndRefreshSettings();
@@ -407,6 +417,7 @@ class BiliardinoGame {
 
   _syncSettingsUI() {
     this.el.selectMouseMode.value = this.settings.mouseMode;
+    this.el.selectRodMode.value = this.settings.rodSelectMode;
     this.el.selectSecondHand.value = this.settings.secondHandTarget;
     this.el.rangeSecondSens.value = String(this.settings.secondHandSens);
     this.el.secondSensVal.textContent = `${this.settings.secondHandSens.toFixed(1)}×`;
@@ -845,6 +856,7 @@ class BiliardinoGame {
         this.remoteInput.activeY = Number(msg.y) || TABLE.centerY;
         this.remoteInput.secondRodId = Number(msg.secondRodId);
         this.remoteInput.secondY = Number(msg.secondY) || TABLE.centerY;
+        this.remoteInput.syncYs = Array.isArray(msg.syncYs) ? msg.syncYs : null;
         this.remoteInput.dampening = !!msg.damp;
       } else if (msg.type === 'action') {
         this._handleRemoteGuestAction(msg.action);
@@ -1065,20 +1077,25 @@ class BiliardinoGame {
     const activeRod = this.rods[localIds[this.activePlayerSlot]];
     const secondId = this._getSecondHandRodId();
     const secondRod = secondId >= 0 ? this.rods[secondId] : null;
-    this.network.send({
+    const payload = {
       type: 'input',
       slot: this.activePlayerSlot,
       y: activeRod ? Math.round(activeRod.y * 10) / 10 : TABLE.centerY,
       secondRodId: secondId,
       secondY: secondRod ? Math.round(secondRod.y * 10) / 10 : TABLE.centerY,
       damp: !!activeRod?.dampening,
-    });
+    };
+    if (this.settings.rodSelectMode === 'sync') {
+      payload.syncYs = [1, 2, 3].map((s) => Math.round(this.rods[localIds[s]].y * 10) / 10);
+    }
+    this.network.send(payload);
   }
 
   _updateRemoteGuestRods(dt) {
     const activeSlot = this.remoteInput.activeSlot;
     const activeRodId = RED_PLAYER_ROD_IDS[activeSlot];
     const secondRodId = this.remoteInput.secondRodId;
+    const syncYs = this.remoteInput.syncYs;
 
     for (let slot = 0; slot < RED_PLAYER_ROD_IDS.length; slot++) {
       const id = RED_PLAYER_ROD_IDS[slot];
@@ -1088,7 +1105,10 @@ class BiliardinoGame {
       rod.dampening = this.remoteInput.dampening && id === activeRodId &&
         rod.state !== 'charging' && rod.state !== 'backCharging';
 
-      if (id === activeRodId) {
+      if (syncYs && slot >= 1 && slot <= 3 && typeof syncYs[slot - 1] === 'number') {
+        const target = Math.max(rod.minY, Math.min(rod.maxY, syncYs[slot - 1]));
+        rod.y += (target - rod.y) * (1 - Math.exp(-38 * dt));
+      } else if (id === activeRodId) {
         const target = Math.max(rod.minY, Math.min(rod.maxY, this.remoteInput.activeY));
         rod.y += (target - rod.y) * (1 - Math.exp(-38 * dt));
       } else if (id === secondRodId && !rod.raised) {
@@ -1125,6 +1145,7 @@ class BiliardinoGame {
     const localIds = new Set(RED_PLAYER_ROD_IDS);
     const activeLocalId = RED_PLAYER_ROD_IDS[this.activePlayerSlot];
     const secondLocalId = this._getSecondHandRodId();
+    const isLocalSync = this.settings.rodSelectMode === 'sync';
 
     if (snap.r) {
       for (let i = 0; i < this.rods.length; i++) {
@@ -1132,7 +1153,8 @@ class BiliardinoGame {
         if (!sr) continue;
         const rod = this.rods[i];
         const [ry, rangle, rstate, rcharge, rraised, rdamp] = sr;
-        const isLocallyDriven = localIds.has(i) && (i === activeLocalId || i === secondLocalId);
+        const isSyncedField = isLocalSync && (i === RED_PLAYER_ROD_IDS[1] || i === RED_PLAYER_ROD_IDS[2] || i === RED_PLAYER_ROD_IDS[3]);
+        const isLocallyDriven = localIds.has(i) && (i === activeLocalId || i === secondLocalId || isSyncedField);
         if (!isLocallyDriven) {
           rod.y += (ry - rod.y) * alphaRod;
         }
@@ -1252,7 +1274,8 @@ class BiliardinoGame {
     this.rods = createRods();
     this.activePlayerSlot = 2; // Centrocampo
     this._syncRaisedRods();
-    this.activeRodTargetY = this.rods[this._getLocalRodIds()[this.activePlayerSlot]].y;
+    this._syncTargetsFromRods();
+    this.manualOverrideTimer = 0;
     this.hasLastClientY = false;
     this.chargingRodId = -1;
     this.remoteChargingRodId = -1;
@@ -1264,6 +1287,8 @@ class BiliardinoGame {
     this.lastWheelSwitchTime = 0;
     this.secondRodTargetY = null;
     this.lastSecondRodId = -1;
+    this.manualOverrideTimer = 0; // brief grace window when manually overriding Auto-Focus
+    this.syncTargetsY = [TABLE.centerY, TABLE.centerY, TABLE.centerY, TABLE.centerY];
     this.hitStopTimer = 0;
     this.shakeMag = 0;
     this.shakeCooldown = 0;
@@ -1276,6 +1301,7 @@ class BiliardinoGame {
       activeY: TABLE.centerY,
       secondRodId: 7,
       secondY: TABLE.centerY,
+      syncYs: null,
       dampening: false,
     };
 
@@ -1429,7 +1455,73 @@ class BiliardinoGame {
     }
   }
 
-  selectPlayerRodSlot(slot, playAudio = false) {
+  _syncTargetsFromRods() {
+    const ids = this._getLocalRodIds();
+    for (let s = 0; s < ids.length; s++) {
+      const r = this.rods[ids[s]];
+      if (r) this.syncTargetsY[s] = r.y;
+    }
+    const activeRod = this.rods[ids[this.activePlayerSlot]];
+    if (activeRod) this.activeRodTargetY = activeRod.y;
+  }
+
+  _computeAutoFocusSlot() {
+    const ids = this._getLocalRodIds();
+    // Keep Portiere (slot 0) dedicated to Wheel / W·S; auto-select among Difesa (1), Centrocampo (2), Attacco (3)
+    const leadX = this.ball.x + Math.max(-85, Math.min(85, this.ball.vx * 0.11));
+    let bestSlot = this.activePlayerSlot >= 1 ? this.activePlayerSlot : 2;
+    let bestScore = Infinity;
+
+    for (const slot of [1, 2, 3]) {
+      const rod = this.rods[ids[slot]];
+      if (!rod) continue;
+      const localDx = (leadX - rod.x) * rod.dir; // >0 = ball in front of rod, <0 = behind
+      let score = Math.abs(leadX - rod.x);
+      if (localDx < -24) {
+        // Ball has passed behind this rod -> prefer the rod behind the ball!
+        score += 98;
+      }
+      if (slot === this.activePlayerSlot) {
+        // Hysteresis prevents rapid back-and-forth flicker near a midpoint
+        score -= 38;
+      }
+      if (score < bestScore) {
+        bestScore = score;
+        bestSlot = slot;
+      }
+    }
+    return bestSlot;
+  }
+
+  _updateAutoRodSelection(dt) {
+    const mode = this.settings.rodSelectMode;
+    if (mode !== 'auto' && mode !== 'sync') return;
+    if (this.state !== 'playing') return;
+
+    if (this.manualOverrideTimer > 0) {
+      this.manualOverrideTimer = Math.max(0, this.manualOverrideTimer - dt);
+      return;
+    }
+
+    // Never switch rods while charging, swinging, or holding Stop!
+    const ids = this._getLocalRodIds();
+    const curRod = this.rods[ids[this.activePlayerSlot]];
+    if (
+      this.shootInputHeld ||
+      this.backShootInputHeld ||
+      this.stopHeld ||
+      (curRod && (curRod.state === 'charging' || curRod.state === 'backCharging' || curRod.state === 'swing' || curRod.state === 'backSwing'))
+    ) {
+      return;
+    }
+
+    const bestSlot = this._computeAutoFocusSlot();
+    if (bestSlot !== this.activePlayerSlot) {
+      this.selectPlayerRodSlot(bestSlot, false, true);
+    }
+  }
+
+  selectPlayerRodSlot(slot, playAudio = false, isAuto = false) {
     const ids = this._getLocalRodIds();
     const max = ids.length - 1;
     let next = slot;
@@ -1437,6 +1529,11 @@ class BiliardinoGame {
       next = ((slot % ids.length) + ids.length) % ids.length;
     } else {
       next = Math.max(0, Math.min(max, slot));
+    }
+
+    // Manual selection sets a brief override grace period in Auto-Focus mode
+    if (!isAuto && (this.settings.rodSelectMode === 'auto' || this.settings.rodSelectMode === 'sync')) {
+      this.manualOverrideTimer = 1.15;
     }
 
     const activeRod = this.rods[ids[next]];
@@ -1714,6 +1811,24 @@ class BiliardinoGame {
     }
 
     const dir = this.settings.invertY ? -1 : 1;
+    const applyMouseDelta = (deltaPx, scaleFactor) => {
+      const deltaY = deltaPx * scaleFactor * dir;
+      if (this.settings.rodSelectMode === 'sync') {
+        const ids = this._getLocalRodIds();
+        for (const s of [1, 2, 3]) {
+          const r = this.rods[ids[s]];
+          if (!r) continue;
+          const base = typeof this.syncTargetsY[s] === 'number' ? this.syncTargetsY[s] : r.y;
+          this.syncTargetsY[s] = Math.max(r.minY, Math.min(r.maxY, base + deltaY));
+        }
+        this.activeRodTargetY = this.syncTargetsY[this.activePlayerSlot] ?? activeRod.y;
+      } else {
+        this.activeRodTargetY = Math.max(
+          activeRod.minY,
+          Math.min(activeRod.maxY, this.activeRodTargetY + deltaY)
+        );
+      }
+    };
 
     // When Pointer Lock is active (or in relative mode), ALWAYS use raw hardware movementY
     // so the cursor never leaves the edges and rod travel is infinitely smooth!
@@ -1722,10 +1837,7 @@ class BiliardinoGame {
       if (rawDy === 0) return;
       const pitchHeightPx = Math.max(1, (TABLE.pitchHeight / TABLE.height) * rect.height);
       const scale = (TABLE.pitchHeight / pitchHeightPx) * this.settings.sensitivity;
-      this.activeRodTargetY = Math.max(
-        activeRod.minY,
-        Math.min(activeRod.maxY, this.activeRodTargetY + rawDy * scale * dir)
-      );
+      applyMouseDelta(rawDy, scale);
       this.lastClientY = e.clientY;
       this.hasLastClientY = true;
       this.mouseActive = true;
@@ -1747,10 +1859,7 @@ class BiliardinoGame {
 
     const pitchHeightPx = Math.max(1, (TABLE.pitchHeight / TABLE.height) * rect.height);
     const scale = (TABLE.pitchHeight / pitchHeightPx) * this.settings.sensitivity;
-    this.activeRodTargetY = Math.max(
-      activeRod.minY,
-      Math.min(activeRod.maxY, this.activeRodTargetY + deltaClientY * scale * dir)
-    );
+    applyMouseDelta(deltaClientY, scale);
     this.mouseActive = true;
   }
 
@@ -1974,15 +2083,19 @@ class BiliardinoGame {
   }
 
   _updatePlayerRods(dt) {
+    this._updateAutoRodSelection(dt);
+
     const localIds = this._getLocalRodIds();
     const activeRodId = localIds[this.activePlayerSlot];
     const secondRodId = this._getSecondHandRodId();
     const isPro = this.settings.controlProfile === 'pro2hand';
+    const isSync = this.settings.rodSelectMode === 'sync';
     const secondMoveDir = (this.secondDownHeld ? 1 : 0) - (this.secondUpHeld ? 1 : 0);
     // Calmer, much more controllable W/S speed for precise goalkeeper positioning
     const secondSpeed = 340 * (this.settings.secondHandSens || 1.0);
 
-    for (const id of localIds) {
+    for (let slot = 0; slot < localIds.length; slot++) {
+      const id = localIds[slot];
       const rod = this.rods[id];
       const prevY = rod.y;
 
@@ -1990,8 +2103,11 @@ class BiliardinoGame {
       rod.dampening = isPro && this.stopHeld && id === activeRodId &&
         rod.state !== 'charging' && rod.state !== 'backCharging';
 
-      if (id === activeRodId && this.mouseActive) {
-        const targetY = Math.max(rod.minY, Math.min(rod.maxY, this.activeRodTargetY));
+      const drivenBySync = isSync && slot >= 1 && slot <= 3 && this.mouseActive;
+
+      if ((id === activeRodId && this.mouseActive) || drivenBySync) {
+        const rawTarget = drivenBySync ? this.syncTargetsY[slot] : this.activeRodTargetY;
+        const targetY = Math.max(rod.minY, Math.min(rod.maxY, rawTarget));
 
         // Ultra-responsive smooth follow
         const alpha = 1 - Math.exp(-32 * dt);
@@ -2001,10 +2117,10 @@ class BiliardinoGame {
         const speed = Math.abs(rod.y - prevY) / Math.max(dt, 0.001);
         if (rod.y <= rod.minY + 1.2 && targetY <= rod.minY + 1 && speed > 220) {
           rod.bumperFlashTop = 1;
-          sound.playBumper(Math.min(1, speed / 900));
+          if (id === activeRodId) sound.playBumper(Math.min(1, speed / 900));
         } else if (rod.y >= rod.maxY - 1.2 && targetY >= rod.maxY - 1 && speed > 220) {
           rod.bumperFlashBot = 1;
-          sound.playBumper(Math.min(1, speed / 900));
+          if (id === activeRodId) sound.playBumper(Math.min(1, speed / 900));
         }
       } else if (id === secondRodId && !rod.raised) {
         if (this.lastSecondRodId !== id || this.secondRodTargetY === null) {
