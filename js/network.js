@@ -3,6 +3,28 @@
 const PEER_PREFIX = 'biliardino-classico-';
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
+// Multi-region STUN + OpenRelay TURN (UDP/TCP/TLS on 80 & 443) for NAT/4G/firewall traversal
+const ICE_SERVERS = [
+  { urls: 'stun:stun.l.google.com:19302' },
+  { urls: 'stun:stun1.l.google.com:19302' },
+  { urls: 'stun:stun.cloudflare.com:3478' },
+  {
+    urls: 'turn:openrelay.metered.ca:80',
+    username: 'openrelayproject',
+    credential: 'openrelayproject',
+  },
+  {
+    urls: 'turn:openrelay.metered.ca:443',
+    username: 'openrelayproject',
+    credential: 'openrelayproject',
+  },
+  {
+    urls: 'turn:openrelay.metered.ca:443?transport=tcp',
+    username: 'openrelayproject',
+    credential: 'openrelayproject',
+  },
+];
+
 export function generateRoomCode(length = 5) {
   let code = '';
   for (let i = 0; i < length; i++) {
@@ -12,7 +34,11 @@ export function generateRoomCode(length = 5) {
 }
 
 export function normalizeRoomCode(raw) {
-  return String(raw || '')
+  const str = String(raw || '').trim();
+  // Support pasting a full invite URL like https://.../?room=7WF9U
+  const match = str.match(/[?&]room=([A-Za-z0-9]+)/i);
+  const extracted = match ? match[1] : str;
+  return extracted
     .toUpperCase()
     .replace(/[^A-Z0-9]/g, '')
     .slice(0, 8);
@@ -45,8 +71,16 @@ export class BiliardinoNetwork {
     this.roomCode = '';
     this.connected = false;
     this.pingTimer = null;
+    this.connectTimeout = null;
     this.rttMs = null;
     this.destroyed = false;
+
+    // Auto-reconnect PeerJS signaling WebSocket when returning from background tab (e.g. mobile WhatsApp)
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && this.peer && !this.destroyed && this.peer.disconnected) {
+        try { this.peer.reconnect(); } catch {}
+      }
+    });
   }
 
   isAvailable() {
@@ -55,6 +89,25 @@ export class BiliardinoNetwork {
 
   _emitStatus(status, message) {
     if (this.handlers.onStatus) this.handlers.onStatus(status, message);
+  }
+
+  _clearConnectTimeout() {
+    if (this.connectTimeout) {
+      clearTimeout(this.connectTimeout);
+      this.connectTimeout = null;
+    }
+  }
+
+  _startConnectTimeout(ms = 14000) {
+    this._clearConnectTimeout();
+    this.connectTimeout = setTimeout(() => {
+      if (!this.connected && !this.destroyed) {
+        this._emitStatus(
+          'error',
+          'Timeout connessione WebRTC. Rete/firewall troppo restrittivo o stanza chiusa: riprova.'
+        );
+      }
+    }, ms);
   }
 
   _startPing() {
@@ -73,10 +126,36 @@ export class BiliardinoNetwork {
     }
   }
 
+  _watchIceState(conn) {
+    // PeerJS attaches peerConnection slightly asynchronously
+    const attach = () => {
+      const pc = conn?.peerConnection;
+      if (!pc) return;
+      pc.addEventListener('iceconnectionstatechange', () => {
+        if (this.destroyed || this.connected) return;
+        const st = pc.iceConnectionState;
+        if (st === 'checking') {
+          this._emitStatus('connecting', 'Negoziazione WebRTC in corso…');
+        } else if (st === 'failed') {
+          this._clearConnectTimeout();
+          this._emitStatus(
+            'error',
+            'Connessione P2P bloccata da NAT/firewall. Riprova o usa un’altra rete.'
+          );
+        }
+      });
+    };
+    attach();
+    setTimeout(attach, 250);
+  }
+
   _attachConnection(conn) {
     this.conn = conn;
+    this._startConnectTimeout(14000);
+    this._watchIceState(conn);
 
     const handleOpen = () => {
+      this._clearConnectTimeout();
       this.connected = true;
       this._startPing();
       this._emitStatus('connected', 'Avversario connesso!');
@@ -104,6 +183,7 @@ export class BiliardinoNetwork {
     });
 
     conn.on('close', () => {
+      this._clearConnectTimeout();
       const wasConnected = this.connected;
       this.connected = false;
       this._stopPing();
@@ -114,10 +194,21 @@ export class BiliardinoNetwork {
     });
 
     conn.on('error', (err) => {
+      this._clearConnectTimeout();
       if (!this.destroyed) {
         this._emitStatus('error', err?.message || 'Errore di connessione WebRTC.');
       }
     });
+  }
+
+  _buildPeerOptions() {
+    return {
+      debug: 0,
+      config: {
+        iceServers: ICE_SERVERS,
+        iceCandidatePoolSize: 4,
+      },
+    };
   }
 
   createRoom(customCode = '') {
@@ -134,15 +225,7 @@ export class BiliardinoNetwork {
 
     this._emitStatus('waiting', 'Creazione stanza WebRTC…');
 
-    const peer = new window.Peer(peerId, {
-      debug: 0,
-      config: {
-        iceServers: [
-          { urls: 'stun:stun.l.google.com:19302' },
-          { urls: 'stun:global.stun.twilio.com:3478' },
-        ],
-      },
-    });
+    const peer = new window.Peer(peerId, this._buildPeerOptions());
     this.peer = peer;
 
     peer.on('open', () => {
@@ -154,7 +237,6 @@ export class BiliardinoNetwork {
     peer.on('connection', (conn) => {
       if (this.destroyed) return;
       if (this.conn && this.connected) {
-        // Room already full (1v1)
         conn.on('open', () => {
           conn.send({ type: 'full' });
           setTimeout(() => conn.close(), 150);
@@ -165,7 +247,14 @@ export class BiliardinoNetwork {
       this._attachConnection(conn);
     });
 
+    peer.on('disconnected', () => {
+      if (!this.destroyed && !this.connected) {
+        try { peer.reconnect(); } catch {}
+      }
+    });
+
     peer.on('error', (err) => {
+      this._clearConnectTimeout();
       if (this.destroyed) return;
       if (err?.type === 'unavailable-id') {
         this._emitStatus('error', 'Codice stanza già in uso. Riprova.');
@@ -197,20 +286,14 @@ export class BiliardinoNetwork {
     const hostPeerId = PEER_PREFIX + code.toLowerCase();
 
     this._emitStatus('connecting', `Connessione alla stanza ${code}…`);
+    this._startConnectTimeout(14000);
 
-    const peer = new window.Peer(undefined, {
-      debug: 0,
-      config: {
-        iceServers: [
-          { urls: 'stun:stun.l.google.com:19302' },
-          { urls: 'stun:global.stun.twilio.com:3478' },
-        ],
-      },
-    });
+    const peer = new window.Peer(undefined, this._buildPeerOptions());
     this.peer = peer;
 
     peer.on('open', () => {
       if (this.destroyed) return;
+      this._emitStatus('connecting', `Stanza ${code}: negoziazione P2P…`);
       const conn = peer.connect(hostPeerId, {
         reliable: true,
         serialization: 'json',
@@ -219,9 +302,12 @@ export class BiliardinoNetwork {
     });
 
     peer.on('error', (err) => {
+      this._clearConnectTimeout();
       if (this.destroyed) return;
       if (err?.type === 'peer-unavailable') {
-        this._emitStatus('error', `Stanza "${code}" non trovata. Verifica il codice.`);
+        this._emitStatus('error', `Stanza "${code}" non trovata. Verifica che l’Host sia ancora aperto.`);
+      } else if (err?.type === 'network' || err?.type === 'server-error') {
+        this._emitStatus('error', 'Server di segnalazione momentaneamente irraggiungibile. Riprova.');
       } else {
         this._emitStatus('error', `Errore rete (${err?.type || 'sconosciuto'}).`);
       }
@@ -242,6 +328,7 @@ export class BiliardinoNetwork {
 
   disconnect(keepStatus = false) {
     this.destroyed = true;
+    this._clearConnectTimeout();
     this._stopPing();
     this.connected = false;
     this.rttMs = null;
