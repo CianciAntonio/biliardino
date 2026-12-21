@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=7" />
+  <link rel="stylesheet" href="styles.css?v=8" />
   <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js" defer></script>
 </head>
 <body>
@@ -29,6 +29,7 @@
             <span id="difficultyLabel">MEDIO</span>
             <span class="meta-sep">•</span>
             <span id="matchTimer">00:00</span>
+            <span class="series-badge hidden" id="seriesBadge">SET 0–0</span>
             <span class="ping-badge hidden" id="pingBadge">-- ms</span>
           </div>
           <div class="rod-indicator" id="rodIndicator" aria-label="Asta selezionata">
@@ -110,7 +111,7 @@
               Muovi il mouse per scorrere l’asta. <strong>Click SX</strong> carica e tira avanti, <strong>Click DX</strong> carica e tira indietro.
             </p>
 
-            <div class="quick-options">
+            <div class="quick-options quick-options-3">
               <div class="option-group">
                 <span class="option-label">Difficoltà CPU</span>
                 <div class="segmented" id="startDifficulty">
@@ -120,11 +121,24 @@
                 </div>
               </div>
               <div class="option-group">
-                <span class="option-label">Vittoria a</span>
-                <div class="segmented" id="startTarget">
-                  <button type="button" data-value="5" class="active">5 gol</button>
-                  <button type="button" data-value="7">7 gol</button>
-                  <button type="button" data-value="10">10 gol</button>
+                <label class="option-label" for="startTargetSelect">Gol per vincere</label>
+                <select id="startTargetSelect" class="compact-select">
+                  <option value="5">5 gol</option>
+                  <option value="6">6 gol</option>
+                  <option value="7">7 gol</option>
+                  <option value="8">8 gol</option>
+                  <option value="9">9 gol</option>
+                  <option value="10">10 gol</option>
+                  <option value="11">11 gol</option>
+                  <option value="12">12 gol</option>
+                </select>
+              </div>
+              <div class="option-group option-group-wide">
+                <span class="option-label">Formato serie</span>
+                <div class="segmented" id="startSeries">
+                  <button type="button" data-value="1" class="active">Partita secca</button>
+                  <button type="button" data-value="3">Meglio di 3</button>
+                  <button type="button" data-value="5">Meglio di 5</button>
                 </div>
               </div>
             </div>
@@ -178,6 +192,7 @@
               <span class="final-sep">—</span>
               <span class="final-red" id="finalRed">2</span>
             </div>
+            <div class="final-series-note hidden" id="finalSeriesNote"></div>
             <div class="stats-grid">
               <div class="stat-box">
                 <span class="stat-value" id="statShots">0</span>
@@ -274,7 +289,32 @@
       <div class="pvp-columns">
         <section class="pvp-box">
           <h3>Crea una stanza (Host · Azzurri)</h3>
-          <p class="pvp-note">Giochi a sinistra e gestisci la partita con la tua fisica locale.</p>
+          <p class="pvp-note">Giochi a sinistra e scegli le regole della sfida.</p>
+
+          <div class="pvp-rules-grid">
+            <div class="option-group">
+              <label class="option-label" for="pvpTargetSelect">Gol (5–12)</label>
+              <select id="pvpTargetSelect" class="compact-select">
+                <option value="5">5 gol</option>
+                <option value="6">6 gol</option>
+                <option value="7">7 gol</option>
+                <option value="8">8 gol</option>
+                <option value="9">9 gol</option>
+                <option value="10">10 gol</option>
+                <option value="11">11 gol</option>
+                <option value="12">12 gol</option>
+              </select>
+            </div>
+            <div class="option-group">
+              <span class="option-label">Serie</span>
+              <div class="segmented segmented-sm" id="pvpSeries">
+                <button type="button" data-value="1" class="active">Secca</button>
+                <button type="button" data-value="3">Bo3</button>
+                <button type="button" data-value="5">Bo5</button>
+              </div>
+            </div>
+          </div>
+
           <button type="button" class="btn-primary pvp-full-btn" id="btnCreateRoom">Crea stanza</button>
 
           <div class="room-code-panel hidden" id="hostRoomPanel">
@@ -368,8 +408,8 @@
           <div class="setting-row">
             <label for="selectRodMode">Selezione aste</label>
             <select id="selectRodMode">
-              <option value="auto">Auto-Focus sulla palla (Consigliato)</option>
-              <option value="sync">Arcade: tutte le aste insieme</option>
+              <option value="sync">Arcade: tutte le aste insieme (Consigliato)</option>
+              <option value="auto">Auto-Focus sulla palla</option>
               <option value="manual">Manuale (A / D / 1–4)</option>
             </select>
           </div>
@@ -455,11 +495,25 @@
           </div>
 
           <div class="setting-row">
-            <label>Gol per vincere</label>
-            <div class="segmented" id="settingsTarget">
-              <button type="button" data-value="5">5</button>
-              <button type="button" data-value="7">7</button>
-              <button type="button" data-value="10">10</button>
+            <label for="settingsTargetSelect">Gol per vincere (5–12)</label>
+            <select id="settingsTargetSelect">
+              <option value="5">5 gol</option>
+              <option value="6">6 gol</option>
+              <option value="7">7 gol</option>
+              <option value="8">8 gol</option>
+              <option value="9">9 gol</option>
+              <option value="10">10 gol</option>
+              <option value="11">11 gol</option>
+              <option value="12">12 gol</option>
+            </select>
+          </div>
+
+          <div class="setting-row">
+            <label>Formato serie</label>
+            <div class="segmented" id="settingsSeries">
+              <button type="button" data-value="1">Secca</button>
+              <button type="button" data-value="3">Meglio di 3</button>
+              <button type="button" data-value="5">Meglio di 5</button>
             </div>
           </div>
         </section>

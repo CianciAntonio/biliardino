@@ -122,7 +122,7 @@ export const DEFAULT_SETTINGS = {
     fullscreen: 'KeyF',
   },
   controlProfile: 'pro2hand', // 'pro2hand' | 'classic'
-  rodSelectMode: 'auto',      // 'auto' (Auto-Focus) | 'sync' (Arcade tutte insieme) | 'manual' (A/D)
+  rodSelectMode: 'sync',      // 'sync' (Arcade default) | 'auto' (Auto-Focus) | 'manual' (A/D)
   secondHandTarget: 'gk',     // 'gk' | 'leftOfActive'
   secondHandSens: 1.0,        // W/S & wheel speed multiplier
   wheelMode: 'secondHand',    // 'secondHand' (default: moves GK/2nd hand) | 'switchRod' | 'none'
@@ -134,7 +134,8 @@ export const DEFAULT_SETTINGS = {
   sound: true,
   graphicsQuality: 'high',    // 'high' | 'performance' (disables heavy shadowBlur for max FPS)
   difficulty: 'medium',
-  targetScore: 5,
+  targetScore: 5,             // 5..12 goals to win a single game/set
+  seriesFormat: 1,            // 1 (Secca) | 3 (Meglio di 3) | 5 (Meglio di 5)
 };
 
 const STORAGE_KEY = 'biliardino_classico_settings_v1';
@@ -191,7 +192,12 @@ export function loadSettings() {
         merged.graphicsQuality = parsed.graphicsQuality;
       }
       if (parsed.difficulty in DIFFICULTY_META) merged.difficulty = parsed.difficulty;
-      if ([5, 7, 10].includes(parsed.targetScore)) merged.targetScore = parsed.targetScore;
+      if (typeof parsed.targetScore === 'number' && Number.isInteger(parsed.targetScore)) {
+        merged.targetScore = Math.min(12, Math.max(5, parsed.targetScore));
+      }
+      if ([1, 3, 5].includes(parsed.seriesFormat)) {
+        merged.seriesFormat = parsed.seriesFormat;
+      }
     }
     return merged;
   } catch {

@@ -101,6 +101,9 @@ class BiliardinoGame {
     this.prevStateBeforeSettings = null;
     this.scoreBlue = 0;
     this.scoreRed = 0;
+    this.setsBlue = 0;
+    this.setsRed = 0;
+    this.currentSet = 1;
     this.matchTime = 0;
     this.stateTimer = 0;
     this.kickoffOwner = 'blue'; // 'blue' (player launches) | 'red' (CPU launches)
@@ -177,6 +180,7 @@ class BiliardinoGame {
       labelRight: document.getElementById('labelRight'),
       badgeLeft: document.getElementById('badgeLeft'),
       badgeRight: document.getElementById('badgeRight'),
+      seriesBadge: document.getElementById('seriesBadge'),
       pingBadge: document.getElementById('pingBadge'),
       goalBanner: document.getElementById('goalBanner'),
       goalText: document.getElementById('goalText'),
@@ -201,6 +205,7 @@ class BiliardinoGame {
       winnerBadge: document.getElementById('winnerBadge'),
       finalBlue: document.getElementById('finalBlue'),
       finalRed: document.getElementById('finalRed'),
+      finalSeriesNote: document.getElementById('finalSeriesNote'),
       statShots: document.getElementById('statShots'),
       statSaves: document.getElementById('statSaves'),
       statPower: document.getElementById('statPower'),
@@ -210,6 +215,9 @@ class BiliardinoGame {
       selectMouseMode: document.getElementById('selectMouseMode'),
       selectRodMode: document.getElementById('selectRodMode'),
       selectSecondHand: document.getElementById('selectSecondHand'),
+      startTargetSelect: document.getElementById('startTargetSelect'),
+      pvpTargetSelect: document.getElementById('pvpTargetSelect'),
+      settingsTargetSelect: document.getElementById('settingsTargetSelect'),
       rowSecondHandTarget: document.getElementById('rowSecondHandTarget'),
       rowSecondHandSens: document.getElementById('rowSecondHandSens'),
       rangeSecondSens: document.getElementById('rangeSecondSens'),
@@ -318,14 +326,24 @@ class BiliardinoGame {
       this.settings.difficulty = val;
       this._persistAndRefreshSettings();
     });
-    wireSegmented('startTarget', (val) => {
-      this.settings.targetScore = Number(val);
+    const wireTargetSelect = (el) => {
+      if (!el) return;
+      el.addEventListener('change', (e) => {
+        this.settings.targetScore = Math.min(12, Math.max(5, Number(e.target.value) || 5));
+        this._persistAndRefreshSettings();
+      });
+    };
+    wireTargetSelect(this.el.startTargetSelect);
+    wireTargetSelect(this.el.pvpTargetSelect);
+    wireTargetSelect(this.el.settingsTargetSelect);
+
+    const onSeriesChange = (val) => {
+      this.settings.seriesFormat = [1, 3, 5].includes(Number(val)) ? Number(val) : 1;
       this._persistAndRefreshSettings();
-    });
-    wireSegmented('settingsTarget', (val) => {
-      this.settings.targetScore = Number(val);
-      this._persistAndRefreshSettings();
-    });
+    };
+    wireSegmented('startSeries', onSeriesChange);
+    wireSegmented('pvpSeries', onSeriesChange);
+    wireSegmented('settingsSeries', onSeriesChange);
     wireSegmented('settingsProfile', (val) => {
       this.settings.controlProfile = val;
       if (val !== 'pro2hand') {
@@ -456,8 +474,13 @@ class BiliardinoGame {
     };
     setSeg('startDifficulty', this.settings.difficulty);
     setSeg('settingsDifficulty', this.settings.difficulty);
-    setSeg('startTarget', this.settings.targetScore);
-    setSeg('settingsTarget', this.settings.targetScore);
+    setSeg('startSeries', this.settings.seriesFormat);
+    setSeg('pvpSeries', this.settings.seriesFormat);
+    setSeg('settingsSeries', this.settings.seriesFormat);
+    const tsStr = String(this.settings.targetScore);
+    if (this.el.startTargetSelect) this.el.startTargetSelect.value = tsStr;
+    if (this.el.pvpTargetSelect) this.el.pvpTargetSelect.value = tsStr;
+    if (this.el.settingsTargetSelect) this.el.settingsTargetSelect.value = tsStr;
     setSeg('settingsProfile', this.settings.controlProfile);
     setSeg('settingsGraphics', this.settings.graphicsQuality);
 
@@ -604,6 +627,13 @@ class BiliardinoGame {
     this.el.badgeRight.className = 'team-badge ' + (isGuest ? 'team-blue' : 'team-red');
     this.el.targetLabel.textContent = `PRIMO A ${this.settings.targetScore}`;
     this.el.difficultyLabel.textContent = isPvp ? 'PVP ONLINE' : DIFFICULTY_META[this.settings.difficulty].label;
+    const isSeries = this.settings.seriesFormat > 1;
+    this.el.seriesBadge.classList.toggle('hidden', !isSeries);
+    if (isSeries) {
+      const leftSets = isGuest ? this.setsRed : this.setsBlue;
+      const rightSets = isGuest ? this.setsBlue : this.setsRed;
+      this.el.seriesBadge.textContent = `BO${this.settings.seriesFormat} · SET ${leftSets}–${rightSets}`;
+    }
     this.el.pingBadge.classList.toggle('hidden', !isPvp);
     this.el.matchTimer.textContent = this._formatTime(this.matchTime);
 
@@ -614,9 +644,10 @@ class BiliardinoGame {
       pip.classList.toggle('active', idx === this.activePlayerSlot);
     });
 
-    // Rebuild abacus beads to match targetScore
+    // Rebuild abacus beads to match targetScore (compact spacing for 9..12 goals)
     const renderBeads = (container, score, cls) => {
       const target = this.settings.targetScore;
+      container.classList.toggle('compact', target >= 9);
       if (container.childElementCount !== target) {
         container.innerHTML = '';
         for (let i = 0; i < target; i++) {
@@ -859,6 +890,7 @@ class BiliardinoGame {
     this.network.send({
       type: 'start',
       targetScore: this.settings.targetScore,
+      seriesFormat: this.settings.seriesFormat,
     });
     this.startNewMatch();
   }
@@ -908,6 +940,7 @@ class BiliardinoGame {
     if (this.mode === 'pvp-guest') {
       if (msg.type === 'start') {
         this.settings.targetScore = msg.targetScore || this.settings.targetScore;
+        this.settings.seriesFormat = msg.seriesFormat || 1;
         this.el.overlayPvp.classList.add('hidden');
         this.el.overlayInvite.classList.add('hidden');
         this.startNewMatch(true);
@@ -967,6 +1000,10 @@ class BiliardinoGame {
       const prevState = this.state;
       this.scoreBlue = m.sb;
       this.scoreRed = m.sr;
+      if (typeof m.setB === 'number') this.setsBlue = m.setB;
+      if (typeof m.setR === 'number') this.setsRed = m.setR;
+      if (typeof m.cs === 'number') this.currentSet = m.cs;
+      if (typeof m.sf === 'number') this.settings.seriesFormat = m.sf;
       this.matchTime = m.t;
       this.kickoffOwner = m.ko;
       if (m.ts) this.settings.targetScore = m.ts;
@@ -1067,6 +1104,20 @@ class BiliardinoGame {
         this._syncHudUI();
         break;
       }
+      case 'setWon': {
+        this.setsBlue = evt.setB;
+        this.setsRed = evt.setR;
+        this.currentSet = evt.cs;
+        const guestWonSet = evt.team === 'red';
+        this.el.goalBanner.className = 'goal-banner ' + (guestWonSet ? 'red' : 'blue');
+        this.el.goalText.textContent = guestWonSet ? `SET ${evt.cs} VINTO!` : `SET ${evt.cs} AVVERSARIO`;
+        this.el.goalSub.textContent = `Serie ${this.setsRed}–${this.setsBlue} · Prossimo set…`;
+        this.el.goalBanner.classList.remove('hidden');
+        this._spawnConfetti(evt.team);
+        sound.playGoal(guestWonSet);
+        this._syncHudUI();
+        break;
+      }
       case 'kickoffWait':
         this.el.goalBanner.classList.add('hidden');
         this.state = 'kickoff';
@@ -1076,6 +1127,8 @@ class BiliardinoGame {
       case 'gameover':
         this.scoreBlue = evt.sb;
         this.scoreRed = evt.sr;
+        if (typeof evt.setB === 'number') this.setsBlue = evt.setB;
+        if (typeof evt.setR === 'number') this.setsRed = evt.setR;
         this.matchTime = evt.t;
         this._finishMatch();
         break;
@@ -1112,6 +1165,10 @@ class BiliardinoGame {
         s: this.state,
         sb: this.scoreBlue,
         sr: this.scoreRed,
+        setB: this.setsBlue,
+        setR: this.setsRed,
+        cs: this.currentSet,
+        sf: this.settings.seriesFormat,
         t: this.matchTime,
         ko: this.kickoffOwner,
         ts: this.settings.targetScore,
@@ -1313,6 +1370,9 @@ class BiliardinoGame {
     sound.unlock();
     this.scoreBlue = 0;
     this.scoreRed = 0;
+    this.setsBlue = 0;
+    this.setsRed = 0;
+    this.currentSet = 1;
     this.matchTime = 0;
     this.stats = { shots: 0, saves: 0, powerShots: 0 };
     this.particles = [];
@@ -2090,27 +2150,89 @@ class BiliardinoGame {
     });
   }
 
+  _setsToWin() {
+    return Math.ceil((this.settings.seriesFormat || 1) / 2);
+  }
+
+  _handleSetWin(winningTeam) {
+    const finishedSet = this.currentSet;
+    if (winningTeam === 'blue') {
+      this.setsBlue++;
+      this.kickoffOwner = 'red';
+    } else {
+      this.setsRed++;
+      this.kickoffOwner = 'blue';
+    }
+
+    const needed = this._setsToWin();
+    if (this.setsBlue >= needed || this.setsRed >= needed) {
+      this._finishMatch();
+      return;
+    }
+
+    // Series continues -> short celebration then next set
+    this.state = 'setbreak';
+    this.stateTimer = 2.4;
+    this.el.goalBanner.className = 'goal-banner ' + (winningTeam === 'blue' ? 'blue' : 'red');
+    this.el.goalText.textContent = winningTeam === 'blue'
+      ? `SET ${finishedSet} VINTO!`
+      : (this.mode === 'cpu' ? `SET ${finishedSet} CPU` : `SET ${finishedSet} AVVERSARIO`);
+    this.el.goalSub.textContent = `Serie ${this.setsBlue}–${this.setsRed} · Prossimo set…`;
+    this.el.goalBanner.classList.remove('hidden');
+    this._spawnConfetti(winningTeam);
+    sound.playGoal(winningTeam === 'blue');
+    this._syncHudUI();
+    if (this.mode === 'pvp-host') {
+      this._sendHostEvent('setWon', {
+        team: winningTeam,
+        setB: this.setsBlue,
+        setR: this.setsRed,
+        cs: finishedSet,
+      });
+    }
+  }
+
   _finishMatch() {
     this.state = 'gameover';
     this._releasePointerLock();
     this.el.goalBanner.classList.add('hidden');
     const localTeam = this._getLocalTeam();
-    const myScore = localTeam === 'blue' ? this.scoreBlue : this.scoreRed;
-    const oppScore = localTeam === 'blue' ? this.scoreRed : this.scoreBlue;
-    const won = myScore > oppScore;
-    this.el.winnerBadge.textContent = won ? 'VITTORIA!' : 'SCONFITTA';
+    const isSeries = this.settings.seriesFormat > 1;
+    const myGoals = localTeam === 'blue' ? this.scoreBlue : this.scoreRed;
+    const oppGoals = localTeam === 'blue' ? this.scoreRed : this.scoreBlue;
+    const mySets = localTeam === 'blue' ? this.setsBlue : this.setsRed;
+    const oppSets = localTeam === 'blue' ? this.setsRed : this.setsBlue;
+    const won = isSeries ? mySets > oppSets : myGoals > oppGoals;
+
+    this.el.winnerBadge.textContent = isSeries
+      ? (won ? `SERIE VINTA (BO${this.settings.seriesFormat})` : `SERIE PERSA (BO${this.settings.seriesFormat})`)
+      : (won ? 'VITTORIA!' : 'SCONFITTA');
     this.el.winnerTitle.textContent = won
-      ? 'HAI VINTO LA PARTITA!'
+      ? (isSeries ? 'HAI VINTO LA SERIE!' : 'HAI VINTO LA PARTITA!')
       : (this.mode === 'cpu' ? 'VINCE LA CPU' : 'VINCE L’AVVERSARIO');
-    this.el.finalBlue.textContent = String(myScore);
-    this.el.finalRed.textContent = String(oppScore);
+    this.el.finalBlue.textContent = String(isSeries ? mySets : myGoals);
+    this.el.finalRed.textContent = String(isSeries ? oppSets : oppGoals);
+    if (this.el.finalSeriesNote) {
+      if (isSeries) {
+        this.el.finalSeriesNote.textContent = `Meglio di ${this.settings.seriesFormat} · Ultimo set: ${myGoals}–${oppGoals}`;
+        this.el.finalSeriesNote.classList.remove('hidden');
+      } else {
+        this.el.finalSeriesNote.classList.add('hidden');
+      }
+    }
     this.el.statShots.textContent = String(this.stats.shots);
     this.el.statSaves.textContent = String(this.stats.saves);
     this.el.statPower.textContent = String(this.stats.powerShots);
     this.el.statTime.textContent = this._formatTime(this.matchTime);
     this.el.overlayGameOver.classList.remove('hidden');
     if (this.mode === 'pvp-host') {
-      this._sendHostEvent('gameover', { sb: this.scoreBlue, sr: this.scoreRed, t: this.matchTime });
+      this._sendHostEvent('gameover', {
+        sb: this.scoreBlue,
+        sr: this.scoreRed,
+        setB: this.setsBlue,
+        setR: this.setsRed,
+        t: this.matchTime,
+      });
     }
   }
 
@@ -2396,11 +2518,28 @@ class BiliardinoGame {
       updateBallTrail(this.ball, dt);
       this.stateTimer -= dt;
       if (this.stateTimer <= 0) {
-        if (this.scoreBlue >= this.settings.targetScore || this.scoreRed >= this.settings.targetScore) {
-          this._finishMatch();
+        if (this.scoreBlue >= this.settings.targetScore) {
+          this._handleSetWin('blue');
+        } else if (this.scoreRed >= this.settings.targetScore) {
+          this._handleSetWin('red');
         } else {
           this._startKickoff(this.kickoffOwner);
         }
+      }
+      return;
+    }
+
+    if (this.state === 'setbreak') {
+      stepRodAngles(this.rods, dt);
+      this.stateTimer -= dt;
+      if (this.stateTimer <= 0) {
+        this.scoreBlue = 0;
+        this.scoreRed = 0;
+        this.currentSet++;
+        this.ownShotActive = false;
+        this.ownShotFromSlot = -1;
+        this._syncHudUI();
+        this._startKickoff(this.kickoffOwner);
       }
     }
   }

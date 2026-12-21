@@ -10,8 +10,8 @@ Gioco di biliardino (calcio balilla) sviluppato in **HTML5 / Canvas 2D / JavaScr
 - **Tavolo classico 11 vs 11 (8 aste)** con spaziatura uniforme, copertura totale del campo senza punti ciechi e rampe angolari in salita con gravità reale verso il centro.
 - **Portieri vincolati lungo la porta** con gommini di arresto visibili sulle aste.
 - **Modalità selezione aste configurabili**:
-  - **Auto-Focus sulla palla *(default)***: seleziona automaticamente Difesa, Centrocampo o Attacco in base alla palla (bloccata durante carica/Stop, con override manuale `A`/`D` o `1`–`4`), lasciando il **Portiere** sempre pronto su **Rotellina / `W`·`S`**.
-  - **Arcade (tutte insieme)**: muovi Difesa, Centrocampo e Attacco simultaneamente col mouse, Portiere indipendente su Rotellina/`W`·`S`.
+  - **Arcade (tutte insieme) *(default)***: muovi Difesa, Centrocampo e Attacco simultaneamente col mouse, Portiere indipendente su Rotellina/`W`·`S`.
+  - **Auto-Focus sulla palla**: seleziona automaticamente Difesa, Centrocampo o Attacco in base alla palla (bloccata durante carica/Controllo, con override manuale `A`/`D` o `1`–`4`), lasciando il **Portiere** sempre pronto su **Rotellina / `W`·`S`**.
   - **Manuale (`A`/`D` / `1`–`4`)**: controllo manuale classico asta per asta.
 - **Profili di controllo configurabili (`localStorage`)**:
   - **Pro 2 Mani *(default)***: `A`/`D` cambiano asta, `Mouse Y` (con **Pointer Lock** e ancoraggio per asta) scorre l’asta attiva, **rotellina del mouse** *(default)* o `W`/`S` muovono indipendentemente la seconda mano (**Portiere** o **Asta a sinistra**), `Shift SX` attiva il **Controllo** (ammortizza palle proprie/battimuro e tiri avversari lenti). *(La rotellina può essere impostata anche per cambiare asta o disattivata).*

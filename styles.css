@@ -482,6 +482,64 @@ html, body {
   border-radius: 9px;
 }
 
+.abacus-beads.compact .bead {
+  width: 6px;
+  height: 13px;
+}
+
+.series-badge {
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 800;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(255, 212, 59, 0.16);
+  border: 1px solid rgba(255, 212, 59, 0.45);
+  color: #ffe066;
+}
+
+.quick-options-3 {
+  grid-template-columns: 1.35fr 0.75fr;
+  gap: 10px 12px;
+  margin-bottom: 18px;
+}
+
+.option-group-wide {
+  grid-column: 1 / -1;
+}
+
+.compact-select {
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(11, 15, 18, 0.9);
+  color: var(--text-main);
+  font-family: var(--font-ui);
+  font-size: 0.85rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.pvp-rules-grid {
+  display: grid;
+  grid-template-columns: 0.9fr 1.25fr;
+  gap: 8px;
+}
+
+.segmented-sm button {
+  padding: 6px 4px;
+  font-size: 0.75rem;
+}
+
+.final-series-note {
+  margin: -10px 0 14px;
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--accent-gold);
+  letter-spacing: 0.04em;
+}
+
 .ping-badge {
   font-family: var(--font-mono);
   font-size: 0.66rem;
