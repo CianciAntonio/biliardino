@@ -2,14 +2,38 @@
 
 import { ROD_BLUEPRINTS, TABLE } from './config.js';
 
+export function detectBrowserGpu() {
+  try {
+    const c = document.createElement('canvas');
+    const gl = c.getContext('webgl') || c.getContext('experimental-webgl');
+    if (!gl) return { accelerated: false, label: 'WebGL disattivato (rendering software)' };
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const raw = ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || '') : String(gl.getParameter(gl.RENDERER) || '');
+    const lose = gl.getExtension('WEBGL_lose_context');
+    if (lose) lose.loseContext();
+    const isSoftware = /swiftshader|llvmpipe|software|basic render|mesa offscreen|subzero/i.test(raw);
+    return {
+      accelerated: !isSoftware,
+      label: raw ? raw.slice(0, 56) : (isSoftware ? 'Rendering software' : 'GPU hardware attiva'),
+    };
+  } catch {
+    return { accelerated: false, label: 'Stato GPU non rilevabile' };
+  }
+}
+
 export class BiliardinoRenderer {
   constructor(canvas) {
     this.canvas = canvas;
-    this.ctx = canvas.getContext('2d');
+    this.ctx = canvas.getContext('2d', { alpha: false, desynchronized: true }) || canvas.getContext('2d');
+    this.quality = 'high'; // 'high' | 'performance'
     this.bgCanvas = document.createElement('canvas');
     this.bgCanvas.width = TABLE.width;
     this.bgCanvas.height = TABLE.height;
     this._prerenderTable();
+  }
+
+  setQuality(mode) {
+    this.quality = mode === 'performance' ? 'performance' : 'high';
   }
 
   _roundRect(ctx, x, y, w, h, r) {
@@ -589,13 +613,16 @@ export class BiliardinoRenderer {
     const botY = isBlue ? TABLE.height - 12 : TABLE.pitchBottom + 16;
 
     const steelGrad = ctx.createLinearGradient(x - 4.5, 0, x + 4.5, 0);
+    const useGlow = this.quality !== 'performance';
     if (isPlayerActive) {
       const isBack = rod.state === 'backCharging';
       const isFwd = rod.state === 'charging';
       const isStop = !!rod.dampening && !isBack && !isFwd;
       ctx.save();
-      ctx.shadowColor = isBack ? '#38e8ff' : isFwd ? '#ff9d2e' : isStop ? '#4ade80' : '#ffd43b';
-      ctx.shadowBlur = 16;
+      if (useGlow) {
+        ctx.shadowColor = isBack ? '#38e8ff' : isFwd ? '#ff9d2e' : isStop ? '#4ade80' : '#ffd43b';
+        ctx.shadowBlur = 16;
+      }
       steelGrad.addColorStop(0, isBack ? '#0e7490' : isStop ? '#166534' : '#9c6e0c');
       steelGrad.addColorStop(0.35, '#fffdf2');
       steelGrad.addColorStop(0.65, isBack ? '#67e8f9' : isFwd ? '#ffb454' : isStop ? '#86efac' : '#ffe066');
@@ -605,8 +632,10 @@ export class BiliardinoRenderer {
       ctx.restore();
     } else if (isSecondHand) {
       ctx.save();
-      ctx.shadowColor = '#2dd4bf';
-      ctx.shadowBlur = 12;
+      if (useGlow) {
+        ctx.shadowColor = '#2dd4bf';
+        ctx.shadowBlur = 12;
+      }
       steelGrad.addColorStop(0, '#115e59');
       steelGrad.addColorStop(0.38, '#f0fdfa');
       steelGrad.addColorStop(0.68, '#5eead4');
@@ -671,16 +700,20 @@ export class BiliardinoRenderer {
             ? `rgba(74, 222, 128, ${gPulse})`
             : `rgba(255, 212, 59, ${gPulse})`;
       ctx.save();
-      ctx.shadowColor = glowHex;
-      ctx.shadowBlur = 22 + rod.handlePulse * 14;
+      if (useGlow) {
+        ctx.shadowColor = glowHex;
+        ctx.shadowBlur = 22 + rod.handlePulse * 14;
+      }
       ctx.fillStyle = glowRgba;
       this._roundRect(ctx, x - handleW / 2 - 4, handleY - 4, handleW + 8, handleH + 8, 9);
       ctx.fill();
       ctx.restore();
     } else if (isSecondHand) {
       ctx.save();
-      ctx.shadowColor = '#2dd4bf';
-      ctx.shadowBlur = 14;
+      if (useGlow) {
+        ctx.shadowColor = '#2dd4bf';
+        ctx.shadowBlur = 14;
+      }
       ctx.fillStyle = 'rgba(45, 212, 191, 0.58)';
       this._roundRect(ctx, x - handleW / 2 - 3, handleY - 3, handleW + 6, handleH + 6, 8);
       ctx.fill();
@@ -820,20 +853,23 @@ export class BiliardinoRenderer {
       ctx.fill();
 
       // High-contrast active selection ring underneath player figure
+      const useRingGlow = this.quality !== 'performance';
       if (isPlayerActive) {
         const rPulse = 0.72 + 0.22 * Math.sin(time * 6.5);
         const isChargingFwd = rod.state === 'charging';
         const isChargingBack = rod.state === 'backCharging';
         const isStop = !!rod.dampening && !isChargingFwd && !isChargingBack;
         ctx.save();
-        ctx.shadowColor = isChargingBack
-          ? '#38e8ff'
-          : isChargingFwd
-            ? '#ff9429'
-            : isStop
-              ? '#4ade80'
-              : '#ffd43b';
-        ctx.shadowBlur = 12;
+        if (useRingGlow) {
+          ctx.shadowColor = isChargingBack
+            ? '#38e8ff'
+            : isChargingFwd
+              ? '#ff9429'
+              : isStop
+                ? '#4ade80'
+                : '#ffd43b';
+          ctx.shadowBlur = 12;
+        }
         ctx.strokeStyle = isChargingFwd
           ? `rgba(255, 152, 48, ${0.75 + rod.charge * 0.25})`
           : isChargingBack
@@ -848,8 +884,10 @@ export class BiliardinoRenderer {
         ctx.restore();
       } else if (isSecondHand) {
         ctx.save();
-        ctx.shadowColor = '#2dd4bf';
-        ctx.shadowBlur = 8;
+        if (useRingGlow) {
+          ctx.shadowColor = '#2dd4bf';
+          ctx.shadowBlur = 8;
+        }
         ctx.strokeStyle = 'rgba(45, 212, 191, 0.78)';
         ctx.lineWidth = 2.2;
         ctx.beginPath();

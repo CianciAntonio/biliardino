@@ -25,7 +25,7 @@ import {
   updateBallTrail,
 } from './physics.js';
 import { FoosballAI } from './ai.js';
-import { BiliardinoRenderer } from './renderer.js';
+import { BiliardinoRenderer, detectBrowserGpu } from './renderer.js';
 import {
   BiliardinoNetwork,
   buildInviteUrl,
@@ -41,6 +41,8 @@ class BiliardinoGame {
 
     this.settings = loadSettings();
     sound.setEnabled(this.settings.sound);
+    this.renderer.setQuality(this.settings.graphicsQuality);
+    this.gpuInfo = detectBrowserGpu();
 
     this.rods = createRods();
     this.ball = createBall();
@@ -219,6 +221,8 @@ class BiliardinoGame {
       checkInvertY: document.getElementById('checkInvertY'),
       checkWrapRods: document.getElementById('checkWrapRods'),
       checkSound: document.getElementById('checkSound'),
+      gpuStatusDot: document.getElementById('gpuStatusDot'),
+      gpuStatusText: document.getElementById('gpuStatusText'),
     };
   }
 
@@ -327,6 +331,11 @@ class BiliardinoGame {
         this.secondDownHeld = false;
         this.stopHeld = false;
       }
+      this._persistAndRefreshSettings();
+    });
+    wireSegmented('settingsGraphics', (val) => {
+      this.settings.graphicsQuality = val;
+      this.renderer.setQuality(val);
       this._persistAndRefreshSettings();
     });
 
@@ -448,6 +457,14 @@ class BiliardinoGame {
     setSeg('startTarget', this.settings.targetScore);
     setSeg('settingsTarget', this.settings.targetScore);
     setSeg('settingsProfile', this.settings.controlProfile);
+    setSeg('settingsGraphics', this.settings.graphicsQuality);
+
+    if (this.el.gpuStatusDot && this.el.gpuStatusText && this.gpuInfo) {
+      this.el.gpuStatusDot.className = `pvp-status-dot ${this.gpuInfo.accelerated ? 'connected' : 'error'}`;
+      this.el.gpuStatusText.textContent = this.gpuInfo.accelerated
+        ? `Accelerazione GPU browser attiva (${this.gpuInfo.label})`
+        : `Accelerazione GPU disattivata nel browser (${this.gpuInfo.label}). Per attivarla: Impostazioni browser → Sistema → "Usa accelerazione grafica", oppure usa "Prestazioni (FPS)".`;
+    }
 
     this._renderBindList();
   }

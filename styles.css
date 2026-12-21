@@ -286,6 +286,8 @@ html, body {
   border-radius: 18px;
   cursor: ns-resize;
   touch-action: none;
+  transform: translateZ(0);
+  will-change: transform;
 }
 
 /* Overlays */
@@ -1083,6 +1085,24 @@ html, body {
   height: 18px;
   accent-color: var(--accent-blue);
   cursor: pointer;
+}
+
+.gpu-status-box {
+  margin-top: 4px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 0.74rem;
+  line-height: 1.38;
+  color: var(--text-muted);
+}
+
+.gpu-status-box .pvp-status-dot {
+  margin-top: 3px;
 }
 
 .settings-footer {

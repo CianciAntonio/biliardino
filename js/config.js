@@ -130,6 +130,7 @@ export const DEFAULT_SETTINGS = {
   invertY: false,
   wrapRods: false,
   sound: true,
+  graphicsQuality: 'high',    // 'high' | 'performance' (disables heavy shadowBlur for max FPS)
   difficulty: 'medium',
   targetScore: 5,
 };
@@ -184,6 +185,9 @@ export function loadSettings() {
       if (typeof parsed.lockMouse === 'boolean') merged.lockMouse = parsed.lockMouse;
       if (typeof parsed.wrapRods === 'boolean') merged.wrapRods = parsed.wrapRods;
       if (typeof parsed.sound === 'boolean') merged.sound = parsed.sound;
+      if (parsed.graphicsQuality === 'high' || parsed.graphicsQuality === 'performance') {
+        merged.graphicsQuality = parsed.graphicsQuality;
+      }
       if (parsed.difficulty in DIFFICULTY_META) merged.difficulty = parsed.difficulty;
       if ([5, 7, 10].includes(parsed.targetScore)) merged.targetScore = parsed.targetScore;
     }
