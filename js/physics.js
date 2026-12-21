@@ -133,34 +133,20 @@ export function stepRodAngles(rods, dt, callbacks = {}) {
     rod.bumperFlashBot = Math.max(0, rod.bumperFlashBot - dt * 5);
     rod.handlePulse = Math.max(0, rod.handlePulse - dt * 4);
 
-    // Timed Stop/Ammortizza window + cooldown (prevents holding Shift permanently!)
+    // Opzione A: no idle timer/cooldown during battimuro or own ball control;
+    // cooldown ONLY triggers when an opponent power shot breaks through Stop!
     if (rod.stopCooldown > 0) {
       rod.stopCooldown = Math.max(0, rod.stopCooldown - dt);
     }
-    const canStop = rod.stopWant &&
+    rod.dampening = !!(
+      rod.stopWant &&
       !rod.raised &&
       rod.state !== 'charging' &&
       rod.state !== 'backCharging' &&
       rod.state !== 'swing' &&
       rod.state !== 'backSwing' &&
-      rod.stopCooldown <= 0;
-
-    if (canStop) {
-      rod.dampening = true;
-      rod.stopTimer += dt;
-      if (rod.stopTimer >= TABLE.stopMaxDuration) {
-        rod.dampening = false;
-        rod.stopTimer = 0;
-        rod.stopCooldown = TABLE.stopCooldown;
-      }
-    } else {
-      if (rod.dampening && rod.stopTimer > 0.08) {
-        // Releasing Shift after using Stop triggers proportional cooldown
-        rod.stopCooldown = Math.max(rod.stopCooldown, TABLE.stopCooldown * 0.75);
-      }
-      rod.dampening = false;
-      rod.stopTimer = 0;
-    }
+      rod.stopCooldown <= 0
+    );
 
     for (const [figIdx, t] of rod.hitCooldowns.entries()) {
       const nt = t - dt;
@@ -604,17 +590,18 @@ function resolveFigures(ball, rods, callbacks) {
         continue;
       }
 
-      // 3. Tight, honest lateral dribble/control pocket — ONLY while timed Stop is active AND ball is slow!
+      // 3. Controllo / Battimuro pocket — active while holding Shift on own balls or slow opponent balls only
       if (rod.dampening) {
-        const inControlPocketX = localX > -22 && localX < 32;
-        const inControlPocketY = Math.abs(dy) < TABLE.figureHalfH + r + 3;
+        const inControlPocketX = localX > -30 && localX < 44;
+        const inControlPocketY = Math.abs(dy) < TABLE.figureHalfH + r + 6;
         const ballSpeed = Math.hypot(ball.vx, ball.vy);
-        if (inControlPocketX && inControlPocketY && ballSpeed < 340) {
+        const isOwnBall = ball.lastTouchTeam === rod.team;
+        if (inControlPocketX && inControlPocketY && (isOwnBall || ballSpeed <= TABLE.stopBreakSpeed)) {
           if (Math.abs(rod.velY) > 16) {
-            const targetVy = rod.velY * 0.78;
-            ball.vy += (targetVy - ball.vy) * 0.20;
+            const targetVy = rod.velY * 0.86;
+            ball.vy += (targetVy - ball.vy) * 0.22;
           }
-          ball.vx *= 0.94;
+          ball.vx *= 0.92;
           ball.lastTouchTeam = rod.team;
           ball.lastTouchRodId = rod.id;
         }
@@ -654,24 +641,24 @@ function resolveFigures(ball, rods, callbacks) {
 
         if (vn < 0) {
           const impact = Math.abs(vn);
-          // Power rockets (> 620 px/s) punch right through Stop instead of getting dead-trapped!
-          const stopBroken = !!rod.dampening && impact > 620;
+          const isOpponentShot = ball.lastTouchTeam !== null && ball.lastTouchTeam !== rod.team;
+          // Only slow opponent balls (<= 340 px/s) and player's own balls can be controlled!
+          // Medium & fast opponent shots (> 340 px/s) break Controllo with full rebound.
+          const stopBroken = !!rod.dampening && isOpponentShot && impact > TABLE.stopBreakSpeed;
           const isTrap = !!rod.dampening && !stopBroken;
-          const rest = isTrap ? 0.16 : (stopBroken ? 0.44 : 0.68);
+          const rest = isTrap ? 0.14 : (stopBroken ? 0.62 : 0.68);
           ball.vx -= (1 + rest) * vn * nx;
           ball.vy -= (1 + rest) * vn * ny;
 
           if (isTrap) {
-            // Soft trap for passes & medium shots, then consume remaining Stop window
-            ball.vx *= 0.38;
-            ball.vy = ball.vy * 0.42 + rod.velY * 0.42;
+            ball.vx *= 0.34;
+            ball.vy = ball.vy * 0.38 + rod.velY * 0.48;
           } else {
             ball.vy += rod.velY * 0.16;
             if (stopBroken) {
-              // Rocket broke the Stop -> immediate full cooldown
+              // Opponent rocket broke Stop -> 1s cooldown
               rod.dampening = false;
-              rod.stopTimer = 0;
-              rod.stopCooldown = TABLE.stopCooldown;
+              rod.stopCooldown = TABLE.stopBreakCooldown;
             }
           }
 

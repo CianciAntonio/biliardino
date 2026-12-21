@@ -583,7 +583,7 @@ class BiliardinoGame {
       preview.push(`<span><kbd>${isPro ? secKey : 'Rotella'}</kbd> ${secLabel}</span>`);
     }
     if (isPro) {
-      preview.push(`<span><kbd>${formatBinding(b.stopBall)}</kbd> Stop</span>`);
+      preview.push(`<span><kbd>${formatBinding(b.stopBall)}</kbd> Controllo</span>`);
     }
     preview.push(`<span><kbd>${formatBinding(b.shake)}</kbd> Scuoti</span>`);
     preview.push(`<span><kbd>${formatBinding(b.kickoff)}</kbd> Lancio</span>`);
@@ -1025,7 +1025,7 @@ class BiliardinoGame {
         sound.playStopTrap();
         this._spawnRing(evt.x, evt.y, '#4ade80', 16);
         if (evt.team === 'red') {
-          this._addCallout('STOP!', evt.x - 22, evt.y - 22, '#86efac');
+          this._addCallout('CONTROLLO!', evt.x - 22, evt.y - 22, '#86efac');
           if (evt.wasSave) this.stats.saves++;
         }
         break;
@@ -2315,7 +2315,7 @@ class BiliardinoGame {
         sound.playStopTrap();
         this._spawnRing(figX, figY, '#4ade80', 16);
         if (rod.team === 'blue') {
-          this._addCallout('STOP!', figX + 22, figY - 22, '#86efac');
+          this._addCallout('CONTROLLO!', figX + 22, figY - 22, '#86efac');
           if (wasSave) this.stats.saves++;
         }
         this._sendHostEvent('trap', { x: figX, y: figY, team: rod.team, wasSave });

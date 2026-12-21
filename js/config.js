@@ -20,8 +20,8 @@ export const TABLE = {
   kickFwdMax: 1.08,  // rad follow-through forward
   chargeTime: 0.58,  // seconds to reach 100% power
   shakeCooldown: 1.1, // seconds between table shakes
-  stopMaxDuration: 0.55, // max continuous Stop window (must time it!)
-  stopCooldown: 1.15,    // cooldown after Stop ends or gets broken by a power shot
+  stopBreakSpeed: 340, // only slow opponent balls (<=340 px/s) can be controlled; faster opponent shots punch through
+  stopBreakCooldown: 1.0, // cooldown when an opponent shot breaks Controllo
 };
 
 TABLE.pitchWidth = TABLE.pitchRight - TABLE.pitchLeft;
@@ -92,7 +92,7 @@ export const BIND_ACTIONS = [
   { key: 'backShoot',  label: 'Tiro all’indietro',    sub: 'Tieni premuto e rilascia per colpire indietro', allowMouse: true },
   { key: 'secondUp',   label: 'Seconda mano: Su',     sub: 'Sposta in alto l’asta secondaria (Pro 2 Mani)', allowMouse: false },
   { key: 'secondDown', label: 'Seconda mano: Giù',    sub: 'Sposta in basso l’asta secondaria (Pro 2 Mani)', allowMouse: false },
-  { key: 'stopBall',   label: 'Stop / Ammortizza',    sub: 'Tieni premuto per stoppare la palla sul piede', allowMouse: false },
+  { key: 'stopBall',   label: 'Controllo palla',      sub: 'Tieni premuto per controllare/ammortizzare (palle tue o tiri lenti)', allowMouse: false },
   { key: 'shake',      label: 'Scuoti biliardino',    sub: 'Dai un colpo al tavolo per muovere la palla', allowMouse: false },
   { key: 'kickoff',    label: 'Lancio / Calcio d’inizio', sub: 'Lancia la palla a centrocampo quando ti tocca', allowMouse: false },
   { key: 'rod0',       label: 'Selezione rapida: Portiere', sub: 'Salta subito al portiere', allowMouse: false },
