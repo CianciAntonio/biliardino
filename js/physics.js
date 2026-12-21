@@ -476,11 +476,13 @@ function resolveFigures(ball, rods, callbacks) {
       continue;
     }
 
-    // Quick X rejection covering full forward & backward sweep
-    if (Math.abs(ball.x - rod.x) > TABLE.figureReach + r + 28) continue;
+    // Quick X rejection covering full forward & backward sweep + generous dribble pocket
+    if (Math.abs(ball.x - rod.x) > TABLE.figureReach + r + 36) continue;
 
-    const isSwingingFwd = rod.state === 'swing' && rod.angle > -0.64 && rod.angle < 1.02;
-    const isSwingingBack = rod.state === 'backSwing' && rod.angle < 0.64 && rod.angle > -1.10;
+    // Active strike spans the ENTIRE swing motion so there is ZERO dead-angle window
+    // where passive body collision could shove the ball backward on release!
+    const isSwingingFwd = rod.state === 'swing' && rod.angle < 1.08;
+    const isSwingingBack = rod.state === 'backSwing' && rod.angle > -1.16;
     const footShift = Math.sin(rod.angle) * 48 * rod.dir;
 
     for (let i = 0; i < rod.offsets.length; i++) {
@@ -489,9 +491,10 @@ function resolveFigures(ball, rods, callbacks) {
       const localX = (ball.x - rod.x) * rod.dir; // positive = in front of rod, negative = behind rod
 
       // 1. Active FORWARD snap kick (left-click release)
+      // Generous behind-rod (-52) and ahead-of-rod (+reachFwd) tolerance so balls slightly behind/ahead are cleanly struck forward!
       if (isSwingingFwd && !rod.hitCooldowns.has(i)) {
-        const reachFwd = TABLE.figureReach + r * 0.85;
-        if (localX > -24 && localX < reachFwd && Math.abs(dy) < TABLE.figureHalfH + r + 4.5) {
+        const reachFwd = TABLE.figureReach + r * 1.15;
+        if (localX > -52 && localX < reachFwd && Math.abs(dy) < TABLE.figureHalfH + r + 7) {
           const power = Math.max(0.24, rod.swingPeakPower);
           const shotSpeed = 540 + 840 * Math.pow(power, 0.90);
 
@@ -504,7 +507,8 @@ function resolveFigures(ball, rods, callbacks) {
           const maxVy = Math.abs(ball.vx) * 0.78;
           if (Math.abs(ball.vy) > maxVy) ball.vy = Math.sign(ball.vy) * maxVy;
 
-          ball.x = rod.x + rod.dir * Math.max(localX, TABLE.figureHalfW + r + 5);
+          // Ensure ball cleanly clears forward past the kicking foot
+          ball.x = rod.x + rod.dir * Math.max(localX, TABLE.figureHalfW + r + 6);
           rod.hitCooldowns.set(i, 0.16);
 
           const isSuper = power >= 0.76;
@@ -529,8 +533,8 @@ function resolveFigures(ball, rods, callbacks) {
 
       // 2. Active BACKWARD snap kick (right-click release)
       if (isSwingingBack && !rod.hitCooldowns.has(i)) {
-        const reachBack = TABLE.figureReach + r * 0.85;
-        if (localX < 24 && localX > -reachBack && Math.abs(dy) < TABLE.figureHalfH + r + 4.5) {
+        const reachBack = TABLE.figureReach + r * 1.15;
+        if (localX < 52 && localX > -reachBack && Math.abs(dy) < TABLE.figureHalfH + r + 7) {
           const power = Math.max(0.26, rod.swingPeakPower);
           const backSpeed = 480 + 760 * Math.pow(power, 0.90);
 
@@ -543,7 +547,7 @@ function resolveFigures(ball, rods, callbacks) {
           const maxVy = Math.abs(ball.vx) * 0.8;
           if (Math.abs(ball.vy) > maxVy) ball.vy = Math.sign(ball.vy) * maxVy;
 
-          ball.x = rod.x - rod.dir * Math.max(-localX, TABLE.figureHalfW + r + 5);
+          ball.x = rod.x - rod.dir * Math.max(-localX, TABLE.figureHalfW + r + 6);
           rod.hitCooldowns.set(i, 0.16);
 
           const isSuper = power >= 0.76;
@@ -566,9 +570,33 @@ function resolveFigures(ball, rods, callbacks) {
         }
       }
 
-      // 3. Solid passive block/bounce against figure body & foot when neutral/recovering
+      // Never run passive push-back collision while actively swinging (prevents pushing ball the wrong way!)
+      if (rod.state === 'swing' || rod.state === 'backSwing') {
+        continue;
+      }
+
+      // 3. Generous lateral dribble/control carry pocket:
+      // Allows sliding/controlling a ball even when it sits slightly ahead (up to +58px) or slightly behind (-42px)!
+      const inControlPocketX = localX > -42 && localX < 58;
+      const inControlPocketY = Math.abs(dy) < TABLE.figureHalfH + r + 10;
+      const ballSlowEnough = Math.abs(ball.vx) < 420 || rod.dampening;
+      if (inControlPocketX && inControlPocketY && ballSlowEnough && Math.abs(rod.velY) > 16) {
+        // Carry the ball laterally along with the moving figure like a real toe-drag / pull-control
+        const carryStrength = rod.dampening ? 0.92 : 0.72;
+        const targetVy = rod.velY * carryStrength;
+        // Blend smoothly toward rod velocity so dragging feels super responsive without teleporting
+        ball.vy += (targetVy - ball.vy) * 0.24;
+        // Also gently slow runaway X slightly when holding Stop so the ball stays in front of the foot
+        if (rod.dampening) {
+          ball.vx *= 0.88;
+        }
+        ball.lastTouchTeam = rod.team;
+        ball.lastTouchRodId = rod.id;
+      }
+
+      // 4. Solid passive block/bounce against figure body & foot when neutral/recovering
       const footCenterX = rod.x + footShift * 0.72;
-      const bodyHalfW = TABLE.figureHalfW + Math.abs(Math.sin(rod.angle)) * 10 + (isSwingingFwd || isSwingingBack ? 5 : 0);
+      const bodyHalfW = TABLE.figureHalfW + Math.abs(Math.sin(rod.angle)) * 10;
       const hh = TABLE.figureHalfH;
 
       const nearestX = Math.max(footCenterX - bodyHalfW, Math.min(ball.x, footCenterX + bodyHalfW));
