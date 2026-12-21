@@ -20,6 +20,8 @@ export const TABLE = {
   kickFwdMax: 1.08,  // rad follow-through forward
   chargeTime: 0.58,  // seconds to reach 100% power
   shakeCooldown: 1.1, // seconds between table shakes
+  stopMaxDuration: 0.55, // max continuous Stop window (must time it!)
+  stopCooldown: 1.15,    // cooldown after Stop ends or gets broken by a power shot
 };
 
 TABLE.pitchWidth = TABLE.pitchRight - TABLE.pitchLeft;
@@ -268,7 +270,10 @@ export function createRods() {
       state: 'idle',     // 'idle' | 'charging' | 'swing' | 'backCharging' | 'backSwing' | 'recover' | 'raised'
       raised: false,     // auto-lifted out of the ball's path when ahead of active rod
       raiseBlend: 0,     // 0 (down) .. 1 (fully lifted) for smooth visuals
-      dampening: false,  // true while holding Stop/Ammortizza (Shift)
+      dampening: false,     // true while Stop/Ammortizza is actively engaged
+      stopWant: false,      // player is holding Shift
+      stopTimer: 0,         // elapsed active stop time (max TABLE.stopMaxDuration)
+      stopCooldown: 0,      // cooldown remaining before next Stop
       swingPeakPower: 0,
       swingTimer: 0,
       hitCooldowns: new Map(), // prevent double-hit in same swing

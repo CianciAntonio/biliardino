@@ -982,14 +982,20 @@ export class BiliardinoRenderer {
     const isGk = rod.role === 'Portiere';
     const bx = isGk ? rod.x + dir * 52 : rod.x - dir * 42;
     const by = Math.max(TABLE.pitchTop + 26, Math.min(TABLE.pitchBottom - 26, rod.y));
+    const remFrac = Math.max(0, Math.min(1, 1 - (rod.stopTimer || 0) / TABLE.stopMaxDuration));
     ctx.save();
-    ctx.fillStyle = 'rgba(10, 26, 18, 0.86)';
-    this._roundRect(ctx, bx - 22, by - 11, 44, 22, 7);
+    ctx.fillStyle = 'rgba(10, 26, 18, 0.88)';
+    this._roundRect(ctx, bx - 24, by - 13, 48, 26, 7);
     ctx.fill();
     ctx.strokeStyle = '#4ade80';
     ctx.lineWidth = 1.6;
     ctx.stroke();
-    this._drawUprightText(ctx, 'STOP', bx, by + 0.5, '800 10px Outfit, sans-serif', '#bbf7d0');
+    this._drawUprightText(ctx, 'STOP', bx, by - 2.5, '800 10px Outfit, sans-serif', '#bbf7d0');
+    // Remaining Stop stamina bar
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
+    ctx.fillRect(bx - 18, by + 6, 36, 3.5);
+    ctx.fillStyle = remFrac > 0.3 ? '#4ade80' : '#facc15';
+    ctx.fillRect(bx - 18, by + 6, 36 * remFrac, 3.5);
     ctx.restore();
   }
 

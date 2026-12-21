@@ -133,6 +133,35 @@ export function stepRodAngles(rods, dt, callbacks = {}) {
     rod.bumperFlashBot = Math.max(0, rod.bumperFlashBot - dt * 5);
     rod.handlePulse = Math.max(0, rod.handlePulse - dt * 4);
 
+    // Timed Stop/Ammortizza window + cooldown (prevents holding Shift permanently!)
+    if (rod.stopCooldown > 0) {
+      rod.stopCooldown = Math.max(0, rod.stopCooldown - dt);
+    }
+    const canStop = rod.stopWant &&
+      !rod.raised &&
+      rod.state !== 'charging' &&
+      rod.state !== 'backCharging' &&
+      rod.state !== 'swing' &&
+      rod.state !== 'backSwing' &&
+      rod.stopCooldown <= 0;
+
+    if (canStop) {
+      rod.dampening = true;
+      rod.stopTimer += dt;
+      if (rod.stopTimer >= TABLE.stopMaxDuration) {
+        rod.dampening = false;
+        rod.stopTimer = 0;
+        rod.stopCooldown = TABLE.stopCooldown;
+      }
+    } else {
+      if (rod.dampening && rod.stopTimer > 0.08) {
+        // Releasing Shift after using Stop triggers proportional cooldown
+        rod.stopCooldown = Math.max(rod.stopCooldown, TABLE.stopCooldown * 0.75);
+      }
+      rod.dampening = false;
+      rod.stopTimer = 0;
+    }
+
     for (const [figIdx, t] of rod.hitCooldowns.entries()) {
       const nt = t - dt;
       if (nt <= 0) rod.hitCooldowns.delete(figIdx);
@@ -575,17 +604,17 @@ function resolveFigures(ball, rods, callbacks) {
         continue;
       }
 
-      // 3. Generous lateral dribble/control carry pocket — ONLY active while holding Shift (Stop/Ammortizza)!
-      // Without Shift, the ball stays 100% free with pure physical bounces.
+      // 3. Tight, honest lateral dribble/control pocket — ONLY while timed Stop is active AND ball is slow!
       if (rod.dampening) {
-        const inControlPocketX = localX > -42 && localX < 58;
-        const inControlPocketY = Math.abs(dy) < TABLE.figureHalfH + r + 10;
-        if (inControlPocketX && inControlPocketY) {
+        const inControlPocketX = localX > -22 && localX < 32;
+        const inControlPocketY = Math.abs(dy) < TABLE.figureHalfH + r + 3;
+        const ballSpeed = Math.hypot(ball.vx, ball.vy);
+        if (inControlPocketX && inControlPocketY && ballSpeed < 340) {
           if (Math.abs(rod.velY) > 16) {
-            const targetVy = rod.velY * 0.92;
-            ball.vy += (targetVy - ball.vy) * 0.24;
+            const targetVy = rod.velY * 0.78;
+            ball.vy += (targetVy - ball.vy) * 0.20;
           }
-          ball.vx *= 0.88;
+          ball.vx *= 0.94;
           ball.lastTouchTeam = rod.team;
           ball.lastTouchRodId = rod.id;
         }
@@ -624,20 +653,28 @@ function resolveFigures(ball, rods, callbacks) {
         const vn = relVx * nx + relVy * ny;
 
         if (vn < 0) {
-          const isTrap = !!rod.dampening;
-          const rest = isTrap ? 0.07 : 0.68;
+          const impact = Math.abs(vn);
+          // Power rockets (> 620 px/s) punch right through Stop instead of getting dead-trapped!
+          const stopBroken = !!rod.dampening && impact > 620;
+          const isTrap = !!rod.dampening && !stopBroken;
+          const rest = isTrap ? 0.16 : (stopBroken ? 0.44 : 0.68);
           ball.vx -= (1 + rest) * vn * nx;
           ball.vy -= (1 + rest) * vn * ny;
 
           if (isTrap) {
-            // Soft cushioned trap: absorb most momentum so the ball settles right on the foot!
-            ball.vx *= 0.24;
-            ball.vy = ball.vy * 0.32 + rod.velY * 0.55;
+            // Soft trap for passes & medium shots, then consume remaining Stop window
+            ball.vx *= 0.38;
+            ball.vy = ball.vy * 0.42 + rod.velY * 0.42;
           } else {
             ball.vy += rod.velY * 0.16;
+            if (stopBroken) {
+              // Rocket broke the Stop -> immediate full cooldown
+              rod.dampening = false;
+              rod.stopTimer = 0;
+              rod.stopCooldown = TABLE.stopCooldown;
+            }
           }
 
-          const impact = Math.abs(vn);
           const wasIncoming = ball.lastTouchTeam !== null && ball.lastTouchTeam !== rod.team;
           ball.lastTouchTeam = rod.team;
           ball.lastTouchRodId = rod.id;

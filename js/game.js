@@ -1132,7 +1132,7 @@ class BiliardinoGame {
       y: activeRod ? Math.round(activeRod.y * 10) / 10 : TABLE.centerY,
       secondRodId: secondId,
       secondY: secondRod ? Math.round(secondRod.y * 10) / 10 : TABLE.centerY,
-      damp: !!activeRod?.dampening,
+      damp: !!(this.settings.controlProfile === 'pro2hand' && this.stopHeld),
     };
     if (this.settings.rodSelectMode === 'sync') {
       payload.syncYs = [1, 2, 3].map((s) => Math.round(this.rods[localIds[s]].y * 10) / 10);
@@ -1151,8 +1151,7 @@ class BiliardinoGame {
       const rod = this.rods[id];
       const prevY = rod.y;
       rod.raised = slot > activeSlot;
-      rod.dampening = this.remoteInput.dampening && id === activeRodId &&
-        rod.state !== 'charging' && rod.state !== 'backCharging';
+      rod.stopWant = this.remoteInput.dampening && id === activeRodId;
 
       if (syncYs && slot >= 1 && slot <= 3 && typeof syncYs[slot - 1] === 'number') {
         const target = Math.max(rod.minY, Math.min(rod.maxY, syncYs[slot - 1]));
@@ -1213,7 +1212,7 @@ class BiliardinoGame {
         rod.raised = !!rraised;
         const targetRaise = rod.raised ? 1 : 0;
         rod.raiseBlend += (targetRaise - rod.raiseBlend) * Math.min(1, dt * 16);
-        if (!isLocallyDriven) rod.dampening = !!rdamp;
+        rod.dampening = !!rdamp;
       }
     }
   }
@@ -2198,9 +2197,8 @@ class BiliardinoGame {
       const rod = this.rods[id];
       const prevY = rod.y;
 
-      // Update Stop/Ammortizza flag cleanly
-      rod.dampening = isPro && this.stopHeld && id === activeRodId &&
-        rod.state !== 'charging' && rod.state !== 'backCharging';
+      // Pass Shift intent into timed Stop window (enforced identically for Host & Guest in physics!)
+      rod.stopWant = isPro && this.stopHeld && id === activeRodId;
 
       const drivenBySync = isSync && slot >= 1 && slot <= 3 && this.mouseActive;
 
