@@ -575,23 +575,20 @@ function resolveFigures(ball, rods, callbacks) {
         continue;
       }
 
-      // 3. Generous lateral dribble/control carry pocket:
-      // Allows sliding/controlling a ball even when it sits slightly ahead (up to +58px) or slightly behind (-42px)!
-      const inControlPocketX = localX > -42 && localX < 58;
-      const inControlPocketY = Math.abs(dy) < TABLE.figureHalfH + r + 10;
-      const ballSlowEnough = Math.abs(ball.vx) < 420 || rod.dampening;
-      if (inControlPocketX && inControlPocketY && ballSlowEnough && Math.abs(rod.velY) > 16) {
-        // Carry the ball laterally along with the moving figure like a real toe-drag / pull-control
-        const carryStrength = rod.dampening ? 0.92 : 0.72;
-        const targetVy = rod.velY * carryStrength;
-        // Blend smoothly toward rod velocity so dragging feels super responsive without teleporting
-        ball.vy += (targetVy - ball.vy) * 0.24;
-        // Also gently slow runaway X slightly when holding Stop so the ball stays in front of the foot
-        if (rod.dampening) {
+      // 3. Generous lateral dribble/control carry pocket — ONLY active while holding Shift (Stop/Ammortizza)!
+      // Without Shift, the ball stays 100% free with pure physical bounces.
+      if (rod.dampening) {
+        const inControlPocketX = localX > -42 && localX < 58;
+        const inControlPocketY = Math.abs(dy) < TABLE.figureHalfH + r + 10;
+        if (inControlPocketX && inControlPocketY) {
+          if (Math.abs(rod.velY) > 16) {
+            const targetVy = rod.velY * 0.92;
+            ball.vy += (targetVy - ball.vy) * 0.24;
+          }
           ball.vx *= 0.88;
+          ball.lastTouchTeam = rod.team;
+          ball.lastTouchRodId = rod.id;
         }
-        ball.lastTouchTeam = rod.team;
-        ball.lastTouchRodId = rod.id;
       }
 
       // 4. Solid passive block/bounce against figure body & foot when neutral/recovering
