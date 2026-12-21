@@ -241,6 +241,8 @@ class BiliardinoGame {
     blurClick('btnRematch', () => this._handleRematch());
     blurClick('btnRestart', () => this._handleRestart());
     blurClick('btnPauseRestart', () => this._handleRestart());
+    blurClick('btnPauseHome', () => this._returnToMainMenu());
+    blurClick('btnOverHome', () => this._returnToMainMenu());
     blurClick('btnResume', () => this.resumeGame());
     blurClick('btnPause', () => this.togglePause());
     blurClick('btnSound', () => this.toggleSound());
@@ -741,6 +743,26 @@ class BiliardinoGame {
     if (this.mode === 'cpu' && this.state === 'paused') {
       this.el.overlayPause.classList.remove('hidden');
     }
+  }
+
+  _returnToMainMenu() {
+    this._releasePointerLock();
+    this.shootInputHeld = false;
+    this.backShootInputHeld = false;
+    this.secondUpHeld = false;
+    this.secondDownHeld = false;
+    this.stopHeld = false;
+    this.chargingRodId = -1;
+    this.ownShotActive = false;
+    this.ownShotFromSlot = -1;
+    this.invitedRoomCode = '';
+    this.el.inputRoomCode.value = '';
+    this.el.overlayInvite.classList.add('hidden');
+    this._leavePvpToCpu(true);
+    try {
+      const cleanUrl = window.location.origin + window.location.pathname;
+      window.history.replaceState({}, '', cleanUrl);
+    } catch {}
   }
 
   _leavePvpToCpu(showStart = true) {
