@@ -42,6 +42,7 @@ class BiliardinoGame {
     this.settings = loadSettings();
     sound.setEnabled(this.settings.sound);
     this.renderer.setQuality(this.settings.graphicsQuality);
+    this.renderer.setTableView(this.settings.tableView);
     this.gpuInfo = detectBrowserGpu();
 
     this.rods = createRods();
@@ -133,9 +134,16 @@ class BiliardinoGame {
       this._openInviteScreen(invitedRoom);
     }
 
-    // Start fixed-timestep loop
+    // Start fixed-timestep loop with render interpolation
     this.lastFrameTime = performance.now();
     this.accumulator = 0;
+    this._prevBallX = this.ball.x;
+    this._prevBallY = this.ball.y;
+    this._prevRodY = this.rods.map((r) => r.y);
+    this._prevRodAngle = this.rods.map((r) => r.angle);
+    this._hasPrevState = false;
+    this._lastDisplayedSecond = -1;
+    this._dirtyWhilePaused = true;
     this._loop = this._loop.bind(this);
     requestAnimationFrame(this._loop);
   }
@@ -356,8 +364,19 @@ class BiliardinoGame {
     wireSegmented('settingsGraphics', (val) => {
       this.settings.graphicsQuality = val;
       this.renderer.setQuality(val);
+      this._dirtyWhilePaused = true;
       this._persistAndRefreshSettings();
     });
+    const onTableViewChange = (val) => {
+      if (val !== 'opaco3d' && val !== 'opaco2d' && val !== 'classic') return;
+      this.settings.tableView = val;
+      this.renderer.setTableView(val);
+      this._dirtyWhilePaused = true;
+      this._persistAndRefreshSettings();
+    };
+    wireSegmented('hudTableView', onTableViewChange);
+    wireSegmented('startTableView', onTableViewChange);
+    wireSegmented('settingsTableView', onTableViewChange);
 
     // Settings inputs
     this.el.selectRodMode.addEventListener('change', (e) => {
@@ -436,6 +455,7 @@ class BiliardinoGame {
 
     // Prevent middle-click autoscroll over table
     this.canvas.addEventListener('auxclick', (e) => e.preventDefault());
+    window.addEventListener('resize', () => { this._dirtyWhilePaused = true; });
   }
 
   _persistAndRefreshSettings() {
@@ -483,6 +503,9 @@ class BiliardinoGame {
     if (this.el.settingsTargetSelect) this.el.settingsTargetSelect.value = tsStr;
     setSeg('settingsProfile', this.settings.controlProfile);
     setSeg('settingsGraphics', this.settings.graphicsQuality);
+    setSeg('hudTableView', this.settings.tableView);
+    setSeg('startTableView', this.settings.tableView);
+    setSeg('settingsTableView', this.settings.tableView);
 
     if (this.el.gpuStatusDot && this.el.gpuStatusText && this.gpuInfo) {
       this.el.gpuStatusDot.className = `pvp-status-dot ${this.gpuInfo.accelerated ? 'connected' : 'error'}`;
@@ -644,7 +667,7 @@ class BiliardinoGame {
       pip.classList.toggle('active', idx === this.activePlayerSlot);
     });
 
-    // Rebuild abacus beads to match targetScore (compact spacing for 9..12 goals)
+    // Rebuild abacus beads to match targetScore (zero allocations & skip unchanged DOM writes)
     const renderBeads = (container, score, cls) => {
       const target = this.settings.targetScore;
       container.classList.toggle('compact', target >= 9);
@@ -656,9 +679,13 @@ class BiliardinoGame {
           container.appendChild(d);
         }
       }
-      Array.from(container.children).forEach((el, i) => {
-        el.className = 'bead' + (i < score ? ` ${cls}` : '');
-      });
+      const children = container.children;
+      for (let i = 0; i < children.length; i++) {
+        const desired = i < score ? `bead ${cls}` : 'bead';
+        if (children[i].className !== desired) {
+          children[i].className = desired;
+        }
+      }
     };
     const leftScore = isGuest ? this.scoreRed : this.scoreBlue;
     const rightScore = isGuest ? this.scoreBlue : this.scoreRed;
@@ -998,6 +1025,15 @@ class BiliardinoGame {
     if (snap.m) {
       const m = snap.m;
       const prevState = this.state;
+      const prevKickoff = this.kickoffOwner;
+      const prevSb = this.scoreBlue;
+      const prevSr = this.scoreRed;
+      const prevSetB = this.setsBlue;
+      const prevSetR = this.setsRed;
+      const prevCs = this.currentSet;
+      const prevSf = this.settings.seriesFormat;
+      const prevTs = this.settings.targetScore;
+
       this.scoreBlue = m.sb;
       this.scoreRed = m.sr;
       if (typeof m.setB === 'number') this.setsBlue = m.setB;
@@ -1010,8 +1046,28 @@ class BiliardinoGame {
       if (m.s !== 'paused' && prevState !== 'paused') {
         this.state = m.s;
       }
-      this._syncKickoffPrompt();
-      this._syncHudUI();
+
+      if (this.state !== prevState || this.kickoffOwner !== prevKickoff) {
+        this._syncKickoffPrompt();
+      }
+      const hudChanged =
+        this.scoreBlue !== prevSb ||
+        this.scoreRed !== prevSr ||
+        this.setsBlue !== prevSetB ||
+        this.setsRed !== prevSetR ||
+        this.currentSet !== prevCs ||
+        this.settings.seriesFormat !== prevSf ||
+        this.settings.targetScore !== prevTs ||
+        this.state !== prevState;
+      if (hudChanged) {
+        this._syncHudUI();
+      } else {
+        const curSec = Math.floor(this.matchTime);
+        if (curSec !== this._lastDisplayedSecond) {
+          this._lastDisplayedSecond = curSec;
+          this.el.matchTimer.textContent = this._formatTime(curSec);
+        }
+      }
     }
   }
 
@@ -1174,7 +1230,7 @@ class BiliardinoGame {
         ts: this.settings.targetScore,
       },
     };
-    this.network.send(snap);
+    this.network.sendFast(snap);
   }
 
   _sendGuestInput() {
@@ -1194,7 +1250,7 @@ class BiliardinoGame {
     if (this.settings.rodSelectMode === 'sync') {
       payload.syncYs = [1, 2, 3].map((s) => Math.round(this.rods[localIds[s]].y * 10) / 10);
     }
-    this.network.send(payload);
+    this.network.sendFast(payload);
   }
 
   _updateRemoteGuestRods(dt) {
@@ -1406,6 +1462,9 @@ class BiliardinoGame {
     this.shakeCooldown = 0;
     this.accumulator = 0;
     this.lastFrameTime = performance.now();
+    this._lastDisplayedSecond = -1;
+    this._dirtyWhilePaused = true;
+    this._snapInterpolationState();
     this.ai.reset();
 
     this.remoteInput = {
@@ -1440,6 +1499,7 @@ class BiliardinoGame {
     this.ball.trail.length = 0;
     this.ball.lastTouchTeam = null;
     this.ball.stallTimer = 0;
+    this._snapInterpolationState();
     this.el.goalBanner.classList.add('hidden');
     this._syncKickoffPrompt();
     if (this.mode === 'pvp-host') {
@@ -1971,7 +2031,7 @@ class BiliardinoGame {
     const dir = this.settings.invertY ? -1 : 1;
     const applyMouseDelta = (deltaPx, scaleFactor) => {
       const deltaY = deltaPx * scaleFactor * dir;
-      if (this.settings.rodSelectMode === 'sync') {
+      if (this.settings.rodSelectMode === 'sync' && this.activePlayerSlot !== 0) {
         const ids = this._getLocalRodIds();
         for (const s of [1, 2, 3]) {
           const r = this.rods[ids[s]];
@@ -1985,6 +2045,10 @@ class BiliardinoGame {
           activeRod.minY,
           Math.min(activeRod.maxY, this.activeRodTargetY + deltaY)
         );
+        if (this.activePlayerSlot === 0) {
+          this.syncTargetsY[0] = this.activeRodTargetY;
+          this.secondRodTargetY = this.activeRodTargetY;
+        }
       }
     };
 
@@ -2236,6 +2300,26 @@ class BiliardinoGame {
     }
   }
 
+  _snapInterpolationState() {
+    this._prevBallX = this.ball.x;
+    this._prevBallY = this.ball.y;
+    for (let i = 0; i < this.rods.length; i++) {
+      this._prevRodY[i] = this.rods[i].y;
+      this._prevRodAngle[i] = this.rods[i].angle;
+    }
+    this._hasPrevState = false;
+  }
+
+  _capturePrevState() {
+    this._prevBallX = this.ball.x;
+    this._prevBallY = this.ball.y;
+    for (let i = 0; i < this.rods.length; i++) {
+      this._prevRodY[i] = this.rods[i].y;
+      this._prevRodAngle[i] = this.rods[i].angle;
+    }
+    this._hasPrevState = true;
+  }
+
   // --- Main loop ---
 
   _loop(now) {
@@ -2247,6 +2331,9 @@ class BiliardinoGame {
       this.toastTimer -= rawDt;
       if (this.toastTimer <= 0) this.el.stageToast.classList.add('hidden');
     }
+
+    const fixedDt = 1 / 120;
+    let canInterpolate = false;
 
     if (this.state !== 'paused') {
       if (this.mode === 'pvp-guest') {
@@ -2261,20 +2348,28 @@ class BiliardinoGame {
       } else if (this.hitStopTimer > 0) {
         this.hitStopTimer -= rawDt;
       } else {
-        const fixedDt = 1 / 120;
         this.accumulator += rawDt;
         let substeps = 0;
         while (this.accumulator >= fixedDt && substeps < 8) {
+          this._capturePrevState();
           this._fixedUpdate(fixedDt);
           this.accumulator -= fixedDt;
           substeps++;
         }
+        if (substeps >= 8 && this.accumulator > fixedDt) {
+          this.accumulator = 0;
+        }
+        canInterpolate = this._hasPrevState;
       }
       if (this.mode === 'pvp-host' && now - this.lastSnapSent >= 28) {
         this.lastSnapSent = now;
         this._sendHostSnapshot();
       }
       this._updateEffects(rawDt);
+      this._dirtyWhilePaused = true;
+    } else if (!this._dirtyWhilePaused) {
+      requestAnimationFrame(this._loop);
+      return;
     }
 
     // Screen shake & shake cooldown decay
@@ -2282,6 +2377,38 @@ class BiliardinoGame {
     this.shakeCooldown = Math.max(0, this.shakeCooldown - rawDt);
     const shakeX = this.shakeMag > 0.2 ? (Math.random() - 0.5) * this.shakeMag : 0;
     const shakeY = this.shakeMag > 0.2 ? (Math.random() - 0.5) * this.shakeMag : 0;
+
+    // Smooth fixed-timestep render interpolation (eliminates 120Hz vs 60/75/144/165Hz beat judder!)
+    const alpha = canInterpolate ? Math.max(0, Math.min(1, this.accumulator / fixedDt)) : 1;
+    let savedBallX = 0;
+    let savedBallY = 0;
+    let restoredBall = false;
+    let restoredRods = false;
+
+    if (canInterpolate && alpha < 0.999) {
+      const dx = this.ball.x - this._prevBallX;
+      const dy = this.ball.y - this._prevBallY;
+      // Only interpolate continuous movement (snap on kickoffs/resets/teleports)
+      if (dx * dx + dy * dy < 14400) {
+        savedBallX = this.ball.x;
+        savedBallY = this.ball.y;
+        this.ball.x = this._prevBallX + dx * alpha;
+        this.ball.y = this._prevBallY + dy * alpha;
+        restoredBall = true;
+      }
+      if (!this._savedRodY) {
+        this._savedRodY = new Array(this.rods.length);
+        this._savedRodAngle = new Array(this.rods.length);
+      }
+      for (let i = 0; i < this.rods.length; i++) {
+        const r = this.rods[i];
+        this._savedRodY[i] = r.y;
+        this._savedRodAngle[i] = r.angle;
+        r.y = this._prevRodY[i] + (r.y - this._prevRodY[i]) * alpha;
+        r.angle = this._prevRodAngle[i] + (r.angle - this._prevRodAngle[i]) * alpha;
+      }
+      restoredRods = true;
+    }
 
     const localIds = this._getLocalRodIds();
     this.renderer.render({
@@ -2298,6 +2425,20 @@ class BiliardinoGame {
       state: this.state,
       mirrorView: this.mode === 'pvp-guest',
     });
+
+    if (restoredBall) {
+      this.ball.x = savedBallX;
+      this.ball.y = savedBallY;
+    }
+    if (restoredRods) {
+      for (let i = 0; i < this.rods.length; i++) {
+        this.rods[i].y = this._savedRodY[i];
+        this.rods[i].angle = this._savedRodAngle[i];
+      }
+    }
+    if (this.state === 'paused') {
+      this._dirtyWhilePaused = false;
+    }
 
     requestAnimationFrame(this._loop);
   }
@@ -2504,9 +2645,11 @@ class BiliardinoGame {
       stepPhysics(this.ball, this.rods, dt, true, callbacks);
       updateBallTrail(this.ball, dt);
 
-      // Update timer text lightly (~every second)
-      if (Math.floor(this.matchTime * 10) % 5 === 0) {
-        this.el.matchTimer.textContent = this._formatTime(this.matchTime);
+      // Update timer text strictly once per second (avoids repeated DOM writes inside fixed substeps)
+      const curSec = Math.floor(this.matchTime);
+      if (curSec !== this._lastDisplayedSecond) {
+        this._lastDisplayedSecond = curSec;
+        this.el.matchTimer.textContent = this._formatTime(curSec);
       }
       return;
     }

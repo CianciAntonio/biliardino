@@ -3,6 +3,7 @@
 class SoundEngine {
   constructor() {
     this.ctx = null;
+    this.kickNoiseBuffer = null;
     this.enabled = true;
     this.lastWallTime = 0;
     this.lastBumperTime = 0;
@@ -13,12 +14,24 @@ class SoundEngine {
     this.enabled = !!flag;
   }
 
+  _buildKickNoiseBuffer() {
+    if (!this.ctx) return;
+    const bufLen = Math.floor(this.ctx.sampleRate * 0.045);
+    const buffer = this.ctx.createBuffer(1, bufLen, this.ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufLen; i++) {
+      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufLen * 0.28));
+    }
+    this.kickNoiseBuffer = buffer;
+  }
+
   unlock() {
     if (!this.enabled) return;
     if (!this.ctx) {
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return;
       this.ctx = new AC();
+      this._buildKickNoiseBuffer();
     }
     if (this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
@@ -51,15 +64,10 @@ class SoundEngine {
     osc.start(now);
     osc.stop(now + 0.12);
 
-    // Filtered noise burst for the classic foosball "thwack"
-    const bufLen = Math.floor(this.ctx.sampleRate * 0.045);
-    const buffer = this.ctx.createBuffer(1, bufLen, this.ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < bufLen; i++) {
-      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufLen * 0.28));
-    }
+    // Reuse precomputed noise buffer for the classic foosball "thwack"
+    if (!this.kickNoiseBuffer) this._buildKickNoiseBuffer();
     const noise = this.ctx.createBufferSource();
-    noise.buffer = buffer;
+    noise.buffer = this.kickNoiseBuffer;
 
     const filter = this.ctx.createBiquadFilter();
     filter.type = 'bandpass';

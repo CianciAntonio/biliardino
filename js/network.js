@@ -67,6 +67,7 @@ export class BiliardinoNetwork {
     this.handlers = handlers;
     this.peer = null;
     this.conn = null;
+    this.fastConn = null; // unreliable/unordered DataChannel for snapshots & input
     this.role = null; // 'host' | 'guest' | null
     this.roomCode = '';
     this.connected = false;
@@ -158,6 +159,18 @@ export class BiliardinoNetwork {
       this._clearConnectTimeout();
       this.connected = true;
       this._startPing();
+      // Guest opens a secondary unreliable DataChannel for high-frequency input/snapshots
+      // to eliminate TCP-like head-of-line blocking (falls back seamlessly to reliable conn).
+      if (this.role === 'guest' && this.peer && !this.destroyed && !this.fastConn) {
+        try {
+          const fast = this.peer.connect(conn.peer, {
+            reliable: false,
+            serialization: 'json',
+            metadata: { channel: 'fast' },
+          });
+          this._attachFastConnection(fast);
+        } catch {}
+      }
       this._emitStatus('connected', 'Avversario connesso!');
       if (this.handlers.onConnected) this.handlers.onConnected(this.role, this.roomCode);
     };
@@ -201,6 +214,20 @@ export class BiliardinoNetwork {
     });
   }
 
+  _attachFastConnection(conn) {
+    this.fastConn = conn;
+    conn.on('data', (data) => {
+      if (!data || typeof data !== 'object') return;
+      if (this.handlers.onMessage) this.handlers.onMessage(data);
+    });
+    conn.on('close', () => {
+      if (this.fastConn === conn) this.fastConn = null;
+    });
+    conn.on('error', () => {
+      if (this.fastConn === conn) this.fastConn = null;
+    });
+  }
+
   _buildPeerOptions() {
     return {
       debug: 0,
@@ -236,6 +263,11 @@ export class BiliardinoNetwork {
 
     peer.on('connection', (conn) => {
       if (this.destroyed) return;
+      // Secondary unreliable channel from the already-connected guest
+      if (conn.metadata?.channel === 'fast' && this.conn && conn.peer === this.conn.peer) {
+        this._attachFastConnection(conn);
+        return;
+      }
       if (this.conn && this.connected) {
         conn.on('open', () => {
           conn.send({ type: 'full' });
@@ -326,12 +358,27 @@ export class BiliardinoNetwork {
     }
   }
 
+  sendFast(payload) {
+    const ch = (this.fastConn && this.fastConn.open) ? this.fastConn : this.conn;
+    if (!ch || !ch.open) return false;
+    try {
+      ch.send(payload);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   disconnect(keepStatus = false) {
     this.destroyed = true;
     this._clearConnectTimeout();
     this._stopPing();
     this.connected = false;
     this.rttMs = null;
+    if (this.fastConn) {
+      try { this.fastConn.close(); } catch {}
+      this.fastConn = null;
+    }
     if (this.conn) {
       try { this.conn.close(); } catch {}
       this.conn = null;

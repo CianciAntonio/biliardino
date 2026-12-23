@@ -24,16 +24,185 @@ export function detectBrowserGpu() {
 export class BiliardinoRenderer {
   constructor(canvas) {
     this.canvas = canvas;
-    this.ctx = canvas.getContext('2d', { alpha: false, desynchronized: true }) || canvas.getContext('2d');
+    this.ctx = canvas.getContext('2d', { alpha: false }) || canvas.getContext('2d');
     this.quality = 'high'; // 'high' | 'performance'
+    this.tableView = 'classic'; // 'classic' | 'opaco2d' | 'opaco3d'
+    this.tilt3d = 0.08;
     this.bgCanvas = document.createElement('canvas');
     this.bgCanvas.width = TABLE.width;
     this.bgCanvas.height = TABLE.height;
+    this._figs3d = [];
+    this._initCachedAssets();
     this._prerenderTable();
+  }
+
+  _initCachedAssets() {
+    const ctx = this.ctx;
+    const hw = TABLE.figureHalfW;
+    const hh = TABLE.figureHalfH;
+
+    // Pre-render 2x supersampled ball sprites (eliminates radial gradient allocations per frame)
+    const ballPad = 4;
+    const ballLogicalSize = (TABLE.ballRadius + ballPad) * 2;
+    const spriteScale = 2;
+    const makeBallSprite = (isMatte) => {
+      const c = document.createElement('canvas');
+      c.width = ballLogicalSize * spriteScale;
+      c.height = ballLogicalSize * spriteScale;
+      const g = c.getContext('2d');
+      g.scale(spriteScale, spriteScale);
+      const cx = ballLogicalSize / 2;
+      const cy = ballLogicalSize / 2;
+      const r = TABLE.ballRadius;
+      const grad = isMatte
+        ? g.createRadialGradient(cx - r * 0.25, cy - r * 0.25, r * 0.15, cx, cy, r)
+        : g.createRadialGradient(cx - r * 0.34, cy - r * 0.34, r * 0.12, cx, cy, r);
+      if (isMatte) {
+        grad.addColorStop(0, '#f8fafc');
+        grad.addColorStop(0.75, '#e2e8f0');
+        grad.addColorStop(1, '#94a3b8');
+      } else {
+        grad.addColorStop(0, '#ffffff');
+        grad.addColorStop(0.58, '#f0ece1');
+        grad.addColorStop(0.88, '#cfc7b4');
+        grad.addColorStop(1, '#9e9583');
+      }
+      g.beginPath();
+      g.arc(cx, cy, r, 0, Math.PI * 2);
+      g.fillStyle = grad;
+      g.fill();
+      g.strokeStyle = isMatte ? 'rgba(30, 41, 59, 0.26)' : 'rgba(60, 50, 35, 0.32)';
+      g.lineWidth = 1;
+      g.stroke();
+      if (!isMatte) {
+        g.beginPath();
+        g.ellipse(cx - 4.2, cy - 4.8, 3.6, 2.2, -0.6, 0, Math.PI * 2);
+        g.fillStyle = 'rgba(255, 255, 255, 0.85)';
+        g.fill();
+      }
+      return c;
+    };
+    this._ballLogicalSize = ballLogicalSize;
+    this._ballClassicSprite = makeBallSprite(false);
+    this._ballMatteSprite = makeBallSprite(true);
+
+    // Helper for cached origin-relative linear gradients
+    const makeLin = (x0, y0, x1, y1, stops) => {
+      const gr = ctx.createLinearGradient(x0, y0, x1, y1);
+      for (const [t, col] of stops) gr.addColorStop(t, col);
+      return gr;
+    };
+    const makeRad = (x0, y0, r0, x1, y1, r1, stops) => {
+      const gr = ctx.createRadialGradient(x0, y0, r0, x1, y1, r1);
+      for (const [t, col] of stops) gr.addColorStop(t, col);
+      return gr;
+    };
+
+    // Cached lane highlights (centered at x = 0)
+    this._laneGrads = {
+      goldBase: makeLin(-46, 0, 46, 0, [[0, 'rgba(255, 216, 72, 0)'], [0.5, 'rgba(255, 216, 72, 1)'], [1, 'rgba(255, 216, 72, 0)']]),
+      orangeBase: makeLin(-46, 0, 46, 0, [[0, 'rgba(255, 165, 48, 0)'], [0.5, 'rgba(255, 165, 48, 1)'], [1, 'rgba(255, 165, 48, 0)']]),
+      cyanBase: makeLin(-46, 0, 46, 0, [[0, 'rgba(72, 219, 251, 0)'], [0.5, 'rgba(72, 219, 251, 1)'], [1, 'rgba(72, 219, 251, 0)']]),
+      mintBase: makeLin(-46, 0, 46, 0, [[0, 'rgba(74, 222, 128, 0)'], [0.5, 'rgba(74, 222, 128, 1)'], [1, 'rgba(74, 222, 128, 0)']]),
+      secondHand: makeLin(-32, 0, 32, 0, [[0, 'rgba(45, 212, 191, 0)'], [0.5, 'rgba(45, 212, 191, 0.14)'], [1, 'rgba(45, 212, 191, 0)']]),
+      aiBase: makeLin(-28, 0, 28, 0, [[0, 'rgba(232, 72, 72, 0)'], [0.5, 'rgba(255, 95, 95, 1)'], [1, 'rgba(232, 72, 72, 0)']]),
+    };
+
+    // Cached rod shaft gradients (centered at x = 0)
+    this._shaftGrads = {
+      neutral: makeLin(-4.5, 0, 4.5, 0, [[0, '#5d6368'], [0.35, '#f2f5f7'], [0.68, '#b5bcc2'], [1, '#4c5257']]),
+      gold: makeLin(-5.5, 0, 5.5, 0, [[0, '#9c6e0c'], [0.35, '#fffdf2'], [0.65, '#ffe066'], [1, '#855808']]),
+      orange: makeLin(-5.5, 0, 5.5, 0, [[0, '#9c6e0c'], [0.35, '#fffdf2'], [0.65, '#ffb454'], [1, '#855808']]),
+      cyan: makeLin(-5.5, 0, 5.5, 0, [[0, '#0e7490'], [0.35, '#fffdf2'], [0.65, '#67e8f9'], [1, '#155e75']]),
+      mint: makeLin(-5.5, 0, 5.5, 0, [[0, '#166534'], [0.35, '#fffdf2'], [0.65, '#86efac'], [1, '#14532d']]),
+      teal: makeLin(-5, 0, 5, 0, [[0, '#115e59'], [0.38, '#f0fdfa'], [0.68, '#5eead4'], [1, '#134e4a']]),
+    };
+
+    // Cached handle gradients (keyed by width 20 or 24 so corners stay perfectly circular)
+    const makeHandleSet = (hw) => ({
+      matte: makeLin(-hw, 0, hw, 0, [[0, '#121519'], [0.42, '#20242b'], [1, '#0e1014']]),
+      matteActive: makeLin(-hw, 0, hw, 0, [[0, '#121519'], [0.42, '#2c323b'], [1, '#0e1014']]),
+      blue: makeLin(-hw, 0, hw, 0, [[0, '#10346b'], [0.38, '#2e72d8'], [1, '#0b2247']]),
+      blueActive: makeLin(-hw, 0, hw, 0, [[0, '#10346b'], [0.38, '#5aa7ff'], [1, '#0b2247']]),
+      blueRaised: makeLin(-hw, 0, hw, 0, [[0, '#1d2d45'], [0.38, '#4a6a96'], [1, '#121d2c']]),
+      blueRaisedActive: makeLin(-hw, 0, hw, 0, [[0, '#1d2d45'], [0.38, '#5aa7ff'], [1, '#121d2c']]),
+      red: makeLin(-hw, 0, hw, 0, [[0, '#5a1313'], [0.38, '#e14848'], [1, '#3b0b0b']]),
+    });
+    this._handleGrads = {
+      10: makeHandleSet(10),
+      12: makeHandleSet(12),
+    };
+
+    // Cached figure torso gradients (origin at torso center, exact (-hw, -hh) -> (hw, hh))
+    this._torsoGrads = {
+      blueClassic: makeLin(-hw, -hh, hw, hh, [[0, '#5ba2ff'], [0.5, '#1f70eb'], [1, '#0f3c87']]),
+      redClassic: makeLin(-hw, -hh, hw, hh, [[0, '#ff6b6b'], [0.5, '#d93838'], [1, '#7f1b1b']]),
+      blueMatte: makeLin(-hw, -hh, hw, hh, [[0, '#3b82f6'], [0.55, '#2264d8'], [1, '#154296']]),
+      redMatte: makeLin(-hw, -hh, hw, hh, [[0, '#f25c36'], [0.55, '#d9401a'], [1, '#9c280d']]),
+    };
+
+    // Cached figure head gradients (origin at head center, radius 9.4)
+    const headR = 9.4;
+    this._headGrads = {
+      skin: makeRad(-2.8, -2.8, 1, 0, 0, headR, [[0, '#ffd9b3'], [0.75, '#e2a878'], [1, '#a86e42']]),
+      blueMatte: makeRad(-2.4, -2.4, 1.4, 0, 0, headR, [[0, '#3b82f6'], [0.7, '#2264d8'], [1, '#154296']]),
+      redMatte: makeRad(-2.4, -2.4, 1.4, 0, 0, headR, [[0, '#f25c36'], [0.7, '#d9401a'], [1, '#9c280d']]),
+    };
+
+    // Cached swing motion blur gradients (centered at x = 0, positive direction)
+    this._swingGrads = {
+      fwdNormal: makeLin(-14, 0, TABLE.figureReach + 6, 0, [[0, 'rgba(255, 255, 255, 0)'], [1, 'rgba(255, 255, 255, 0.38)']]),
+      fwdSuper: makeLin(-14, 0, TABLE.figureReach + 6, 0, [[0, 'rgba(255, 255, 255, 0)'], [1, 'rgba(255, 210, 100, 0.58)']]),
+      backNormal: makeLin(14, 0, -(TABLE.figureReach + 6), 0, [[0, 'rgba(255, 255, 255, 0)'], [1, 'rgba(160, 220, 255, 0.44)']]),
+      backSuper: makeLin(14, 0, -(TABLE.figureReach + 6), 0, [[0, 'rgba(255, 255, 255, 0)'], [1, 'rgba(130, 225, 255, 0.62)']]),
+    };
+
+    // Cached charge bar vertical gradients (height 66, bottom -> top)
+    this._chargeGrads = {
+      fwd: makeLin(0, 66, 0, 0, [[0, '#36d17f'], [0.55, '#f2be42'], [1, '#ff5252']]),
+      back: makeLin(0, 66, 0, 0, [[0, '#38bdf8'], [0.55, '#60a5fa'], [1, '#c084fc']]),
+    };
   }
 
   setQuality(mode) {
     this.quality = mode === 'performance' ? 'performance' : 'high';
+  }
+
+  setTableView(view) {
+    const next = (view === 'opaco3d' || view === 'opaco2d' || view === 'classic') ? view : 'classic';
+    if (this.tableView === next) return;
+    this.tableView = next;
+    this._prerenderTable();
+  }
+
+  _proj(x, y, z = 0) {
+    const tilt = this.tilt3d;
+    const ny = y / TABLE.height;
+    const scale = (1 - tilt) + ny * tilt;
+    const px = TABLE.centerX + (x - TABLE.centerX) * scale;
+    const topM = 18 + tilt * 120;
+    const botM = 30 + tilt * 165;
+    const py = topM + (TABLE.height - topM - botM) * ny - z * scale * (0.7 + tilt * 2.2);
+    return { x: px, y: py, s: scale };
+  }
+
+  _poly(ctx, pts, fill, stroke = null, lw = 1.5) {
+    ctx.beginPath();
+    for (let i = 0; i < pts.length; i++) {
+      const pr = this._proj(pts[i][0], pts[i][1], pts[i][2] || 0);
+      if (i === 0) ctx.moveTo(pr.x, pr.y);
+      else ctx.lineTo(pr.x, pr.y);
+    }
+    ctx.closePath();
+    if (fill) {
+      ctx.fillStyle = fill;
+      ctx.fill();
+    }
+    if (stroke) {
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = lw;
+      ctx.stroke();
+    }
   }
 
   _roundRect(ctx, x, y, w, h, r) {
@@ -52,6 +221,371 @@ export class BiliardinoRenderer {
 
   _prerenderTable() {
     const ctx = this.bgCanvas.getContext('2d');
+    ctx.clearRect(0, 0, TABLE.width, TABLE.height);
+    if (this.tableView === 'opaco3d') {
+      this._prerenderOpaco3DTable(ctx);
+    } else if (this.tableView === 'opaco2d') {
+      this._prerenderOpaco2DTable(ctx);
+    } else {
+      this._prerenderClassicTable(ctx);
+    }
+  }
+
+  _prerenderOpaco2DTable(ctx) {
+    const W = TABLE.width;
+    const H = TABLE.height;
+
+    // 1. Matte black outer cabinet deck with subtle matte crimson outer rim
+    this._roundRect(ctx, 0, 0, W, H, 18);
+    ctx.fillStyle = '#1c2026';
+    ctx.fill();
+
+    // Matte crimson exterior edge accents (matching the red side cabinet in the reference)
+    ctx.save();
+    this._roundRect(ctx, 0, 0, W, H, 18);
+    ctx.clip();
+    ctx.fillStyle = '#8b242b';
+    ctx.fillRect(0, H - 10, W, 10);
+    ctx.fillRect(0, 0, W, 8);
+    ctx.restore();
+
+    this._roundRect(ctx, 2, 2, W - 4, H - 4, 16);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    // 2. Crisp matte off-white inner cabinet walls surrounding the pitch
+    const bezelPad = 15;
+    this._roundRect(
+      ctx,
+      TABLE.pitchLeft - bezelPad,
+      TABLE.pitchTop - bezelPad,
+      TABLE.pitchWidth + bezelPad * 2,
+      TABLE.pitchHeight + bezelPad * 2,
+      8
+    );
+    ctx.fillStyle = '#e4e8ec';
+    ctx.fill();
+    ctx.strokeStyle = '#111418';
+    ctx.lineWidth = 2.6;
+    ctx.stroke();
+
+    // Matte black circular rod bushings embedded along the white inner walls
+    const bushTopY = TABLE.pitchTop - bezelPad * 0.5;
+    const bushBotY = TABLE.pitchBottom + bezelPad * 0.5;
+    for (const bp of ROD_BLUEPRINTS) {
+      const rx = TABLE.pitchLeft + bp.xNorm * TABLE.pitchWidth;
+      for (const by of [bushTopY, bushBotY]) {
+        ctx.fillStyle = '#1b1f25';
+        ctx.beginPath();
+        ctx.roundRect(rx - 11, by - 6.5, 22, 13, 4);
+        ctx.fill();
+      }
+    }
+
+    // 3. Uniform matte emerald green pitch (zero reflections, zero stripes)
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(TABLE.pitchLeft, TABLE.pitchTop, TABLE.pitchWidth, TABLE.pitchHeight);
+    ctx.clip();
+
+    ctx.fillStyle = '#1a7a47';
+    ctx.fillRect(TABLE.pitchLeft, TABLE.pitchTop, TABLE.pitchWidth, TABLE.pitchHeight);
+
+    // Authentic sloped matte corner ramps
+    const c = TABLE.cornerRamp;
+    const cWall = TABLE.cornerRamp * 0.56;
+    const drawMatteRamp = (ptsOuter, ptsBevel) => {
+      ctx.beginPath();
+      ctx.moveTo(ptsOuter[0][0], ptsOuter[0][1]);
+      ctx.lineTo(ptsOuter[1][0], ptsOuter[1][1]);
+      ctx.lineTo(ptsOuter[2][0], ptsOuter[2][1]);
+      ctx.closePath();
+      ctx.fillStyle = '#166e3f';
+      ctx.fill();
+
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+      ctx.setLineDash([7, 6]);
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(ptsOuter[1][0], ptsOuter[1][1]);
+      ctx.lineTo(ptsOuter[2][0], ptsOuter[2][1]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.beginPath();
+      ctx.moveTo(ptsBevel[0][0], ptsBevel[0][1]);
+      ctx.lineTo(ptsBevel[1][0], ptsBevel[1][1]);
+      ctx.lineTo(ptsBevel[2][0], ptsBevel[2][1]);
+      ctx.closePath();
+      ctx.fillStyle = '#135f36';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(ptsBevel[1][0], ptsBevel[1][1]);
+      ctx.lineTo(ptsBevel[2][0], ptsBevel[2][1]);
+      ctx.stroke();
+    };
+    drawMatteRamp(
+      [[TABLE.pitchLeft, TABLE.pitchTop], [TABLE.pitchLeft + c + 24, TABLE.pitchTop], [TABLE.pitchLeft, TABLE.pitchTop + c + 24]],
+      [[TABLE.pitchLeft, TABLE.pitchTop], [TABLE.pitchLeft + cWall, TABLE.pitchTop], [TABLE.pitchLeft, TABLE.pitchTop + cWall]]
+    );
+    drawMatteRamp(
+      [[TABLE.pitchRight, TABLE.pitchTop], [TABLE.pitchRight - c - 24, TABLE.pitchTop], [TABLE.pitchRight, TABLE.pitchTop + c + 24]],
+      [[TABLE.pitchRight, TABLE.pitchTop], [TABLE.pitchRight - cWall, TABLE.pitchTop], [TABLE.pitchRight, TABLE.pitchTop + cWall]]
+    );
+    drawMatteRamp(
+      [[TABLE.pitchLeft, TABLE.pitchBottom], [TABLE.pitchLeft + c + 24, TABLE.pitchBottom], [TABLE.pitchLeft, TABLE.pitchBottom - c - 24]],
+      [[TABLE.pitchLeft, TABLE.pitchBottom], [TABLE.pitchLeft + cWall, TABLE.pitchBottom], [TABLE.pitchLeft, TABLE.pitchBottom - cWall]]
+    );
+    drawMatteRamp(
+      [[TABLE.pitchRight, TABLE.pitchBottom], [TABLE.pitchRight - c - 24, TABLE.pitchBottom], [TABLE.pitchRight, TABLE.pitchBottom - c - 24]],
+      [[TABLE.pitchRight, TABLE.pitchBottom], [TABLE.pitchRight - cWall, TABLE.pitchBottom], [TABLE.pitchRight, TABLE.pitchBottom - cWall]]
+    );
+
+    // Clean matte white pitch markings
+    ctx.strokeStyle = 'rgba(244, 247, 244, 0.86)';
+    ctx.lineWidth = 3.4;
+    ctx.strokeRect(TABLE.pitchLeft + 1.5, TABLE.pitchTop + 1.5, TABLE.pitchWidth - 3, TABLE.pitchHeight - 3);
+    ctx.beginPath();
+    ctx.moveTo(TABLE.centerX, TABLE.pitchTop);
+    ctx.lineTo(TABLE.centerX, TABLE.pitchBottom);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(TABLE.centerX, TABLE.centerY, 92, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(TABLE.centerX, TABLE.centerY, 6.5, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(244, 247, 244, 0.88)';
+    ctx.fill();
+
+    const penW = 190;
+    const penH = 390;
+    const goalBoxW = 74;
+    const goalBoxH = 250;
+    ctx.strokeRect(TABLE.pitchLeft, TABLE.centerY - penH / 2, penW, penH);
+    ctx.strokeRect(TABLE.pitchLeft, TABLE.centerY - goalBoxH / 2, goalBoxW, goalBoxH);
+    ctx.strokeRect(TABLE.pitchRight - penW, TABLE.centerY - penH / 2, penW, penH);
+    ctx.strokeRect(TABLE.pitchRight - goalBoxW, TABLE.centerY - goalBoxH / 2, goalBoxW, goalBoxH);
+
+    ctx.beginPath();
+    ctx.arc(TABLE.pitchLeft + penW - 22, TABLE.centerY, 64, -0.95, 0.95);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(TABLE.pitchRight - penW + 22, TABLE.centerY, 64, Math.PI - 0.95, Math.PI + 0.95);
+    ctx.stroke();
+
+    // Subtle matte inset border shadow
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.24)';
+    ctx.lineWidth = 8;
+    ctx.strokeRect(TABLE.pitchLeft, TABLE.pitchTop, TABLE.pitchWidth, TABLE.pitchHeight);
+    ctx.restore();
+
+    // 4. Recessed matte dark goal pockets
+    this._drawGoalPocket(ctx, 'left');
+    this._drawGoalPocket(ctx, 'right');
+
+    // Matte steel goal post pins
+    const posts = [
+      [TABLE.pitchLeft, TABLE.goalTop],
+      [TABLE.pitchLeft, TABLE.goalBottom],
+      [TABLE.pitchRight, TABLE.goalTop],
+      [TABLE.pitchRight, TABLE.goalBottom],
+    ];
+    for (const [px, py] of posts) {
+      ctx.beginPath();
+      ctx.arc(px, py, 6, 0, Math.PI * 2);
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fill();
+      ctx.strokeStyle = '#1e2228';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+    }
+  }
+
+  _prerenderOpaco3DTable(ctx) {
+    const W = TABLE.width;
+    const H = TABLE.height;
+    const wallH = 34;
+    const apronD = 42;
+
+    // 1. Matte dark room backdrop
+    ctx.fillStyle = '#121519';
+    ctx.fillRect(0, 0, W, H);
+
+    // Soft ambient shadow beneath the 3D cabinet
+    this._poly(ctx, [[-14, H + 12, -44], [W + 14, H + 12, -44], [W + 18, 12, -44], [-18, 12, -44]], 'rgba(0, 0, 0, 0.45)');
+
+    // 2. Matte Crimson / Burgundy Exterior Front Apron
+    const fpTop = this._proj(W / 2, H, wallH);
+    const fpBot = this._proj(W / 2, H, wallH - apronD);
+    const redFront = ctx.createLinearGradient(0, fpTop.y, 0, fpBot.y);
+    redFront.addColorStop(0, '#96282f');
+    redFront.addColorStop(1, '#68181e');
+    this._poly(
+      ctx,
+      [[0, H, wallH], [W, H, wallH], [W, H, wallH - apronD], [0, H, wallH - apronD]],
+      redFront,
+      'rgba(0, 0, 0, 0.35)',
+      1.4
+    );
+
+    // Matte black circular bearing flanges on front red apron
+    for (const bp of ROD_BLUEPRINTS) {
+      const rx = TABLE.pitchLeft + bp.xNorm * TABLE.pitchWidth;
+      const fl = this._proj(rx, H, wallH - 16);
+      ctx.fillStyle = '#1a1d22';
+      ctx.beginPath();
+      ctx.ellipse(fl.x, fl.y, 12 * fl.s, 9.5 * fl.s, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    for (const xn of [0.23, 0.5, 0.77]) {
+      const b = this._proj(TABLE.pitchLeft + xn * TABLE.pitchWidth, H, wallH - 30);
+      ctx.fillStyle = '#94a3b8';
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, 3.6 * b.s, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 3. Matte-Black Top Cabinet Deck (z = wallH)
+    this._poly(ctx, [[0, 0, wallH], [W, 0, wallH], [W, H, wallH], [0, H, wallH]], '#1c2026', 'rgba(255, 255, 255, 0.08)', 1.8);
+
+    // 4. Uniform Matte Emerald Green Pitch (z = 0, zero reflections!)
+    this._poly(
+      ctx,
+      [[TABLE.pitchLeft, TABLE.pitchTop, 0], [TABLE.pitchRight, TABLE.pitchTop, 0], [TABLE.pitchRight, TABLE.pitchBottom, 0], [TABLE.pitchLeft, TABLE.pitchBottom, 0]],
+      '#1a7a47'
+    );
+
+    ctx.save();
+    ctx.beginPath();
+    const pCorners = [
+      [TABLE.pitchLeft, TABLE.pitchTop, 0],
+      [TABLE.pitchRight, TABLE.pitchTop, 0],
+      [TABLE.pitchRight, TABLE.pitchBottom, 0],
+      [TABLE.pitchLeft, TABLE.pitchBottom, 0],
+    ];
+    for (let i = 0; i < pCorners.length; i++) {
+      const pr = this._proj(pCorners[i][0], pCorners[i][1], 0);
+      if (i === 0) ctx.moveTo(pr.x, pr.y);
+      else ctx.lineTo(pr.x, pr.y);
+    }
+    ctx.closePath();
+    ctx.clip();
+
+    // Subtle matte depth shadow along far inner wall only
+    const pTop = this._proj(TABLE.centerX, TABLE.pitchTop, 0);
+    const pSh = this._proj(TABLE.centerX, TABLE.pitchTop + 36, 0);
+    const farSh = ctx.createLinearGradient(0, pTop.y, 0, pSh.y);
+    farSh.addColorStop(0, 'rgba(0, 16, 8, 0.34)');
+    farSh.addColorStop(1, 'rgba(0, 16, 8, 0)');
+    ctx.fillStyle = farSh;
+    ctx.fillRect(0, pTop.y, W, pSh.y - pTop.y);
+
+    // Authentic sloped matte corner ramps
+    const cR = TABLE.cornerRamp * 0.62;
+    const rampFill = '#15693c';
+    const rampLine = 'rgba(255, 255, 255, 0.25)';
+    this._poly(ctx, [[TABLE.pitchLeft, TABLE.pitchTop, 0], [TABLE.pitchLeft + cR, TABLE.pitchTop, 0], [TABLE.pitchLeft, TABLE.pitchTop + cR, 0]], rampFill, rampLine, 1.5);
+    this._poly(ctx, [[TABLE.pitchRight, TABLE.pitchTop, 0], [TABLE.pitchRight - cR, TABLE.pitchTop, 0], [TABLE.pitchRight, TABLE.pitchTop + cR, 0]], rampFill, rampLine, 1.5);
+    this._poly(ctx, [[TABLE.pitchLeft, TABLE.pitchBottom, 0], [TABLE.pitchLeft + cR, TABLE.pitchBottom, 0], [TABLE.pitchLeft, TABLE.pitchBottom - cR, 0]], rampFill, rampLine, 1.5);
+    this._poly(ctx, [[TABLE.pitchRight, TABLE.pitchBottom, 0], [TABLE.pitchRight - cR, TABLE.pitchBottom, 0], [TABLE.pitchRight, TABLE.pitchBottom - cR, 0]], rampFill, rampLine, 1.5);
+
+    // Clean matte white pitch markings
+    const lineCol = 'rgba(244, 247, 244, 0.86)';
+    this._poly(
+      ctx,
+      [[TABLE.pitchLeft + 2, TABLE.pitchTop + 2, 0], [TABLE.pitchRight - 2, TABLE.pitchTop + 2, 0], [TABLE.pitchRight - 2, TABLE.pitchBottom - 2, 0], [TABLE.pitchLeft + 2, TABLE.pitchBottom - 2, 0]],
+      null,
+      lineCol,
+      3.2
+    );
+
+    const m1 = this._proj(TABLE.centerX, TABLE.pitchTop, 0);
+    const m2 = this._proj(TABLE.centerX, TABLE.pitchBottom, 0);
+    ctx.strokeStyle = lineCol;
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.moveTo(m1.x, m1.y);
+    ctx.lineTo(m2.x, m2.y);
+    ctx.stroke();
+
+    const cP = this._proj(TABLE.centerX, TABLE.centerY, 0);
+    ctx.beginPath();
+    ctx.ellipse(cP.x, cP.y, 92 * cP.s, 86 * cP.s, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = lineCol;
+    ctx.beginPath();
+    ctx.ellipse(cP.x, cP.y, 6.5 * cP.s, 6 * cP.s, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Penalty & goal boxes
+    this._poly(ctx, [[TABLE.pitchLeft, TABLE.centerY - 195, 0], [TABLE.pitchLeft + 190, TABLE.centerY - 195, 0], [TABLE.pitchLeft + 190, TABLE.centerY + 195, 0], [TABLE.pitchLeft, TABLE.centerY + 195, 0]], null, lineCol, 3);
+    this._poly(ctx, [[TABLE.pitchLeft, TABLE.centerY - 125, 0], [TABLE.pitchLeft + 74, TABLE.centerY - 125, 0], [TABLE.pitchLeft + 74, TABLE.centerY + 125, 0], [TABLE.pitchLeft, TABLE.centerY + 125, 0]], null, lineCol, 2.8);
+    this._poly(ctx, [[TABLE.pitchRight, TABLE.centerY - 195, 0], [TABLE.pitchRight - 190, TABLE.centerY - 195, 0], [TABLE.pitchRight - 190, TABLE.centerY + 195, 0], [TABLE.pitchRight, TABLE.centerY + 195, 0]], null, lineCol, 3);
+    this._poly(ctx, [[TABLE.pitchRight, TABLE.centerY - 125, 0], [TABLE.pitchRight - 74, TABLE.centerY - 125, 0], [TABLE.pitchRight - 74, TABLE.centerY + 125, 0], [TABLE.pitchRight, TABLE.centerY + 125, 0]], null, lineCol, 2.8);
+
+    // Penalty arcs
+    const paL = this._proj(TABLE.pitchLeft + 168, TABLE.centerY, 0);
+    const paR = this._proj(TABLE.pitchRight - 168, TABLE.centerY, 0);
+    ctx.beginPath();
+    ctx.ellipse(paL.x, paL.y, 64 * paL.s, 60 * paL.s, 0, -0.95, 0.95);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.ellipse(paR.x, paR.y, 64 * paR.s, 60 * paR.s, 0, Math.PI - 0.95, Math.PI + 0.95);
+    ctx.stroke();
+    ctx.restore();
+
+    // 5. Matte Off-White Inner Cabinet Walls
+    this._poly(ctx, [[TABLE.pitchLeft, TABLE.pitchTop, 0], [TABLE.pitchRight, TABLE.pitchTop, 0], [TABLE.pitchRight, TABLE.pitchTop, wallH], [TABLE.pitchLeft, TABLE.pitchTop, wallH]], '#e8ecf0', '#cbd5e1', 1);
+    this._poly(ctx, [[TABLE.pitchLeft, TABLE.pitchTop, 0], [TABLE.pitchLeft, TABLE.goalTop, 0], [TABLE.pitchLeft, TABLE.goalTop, wallH], [TABLE.pitchLeft, TABLE.pitchTop, wallH]], '#dce2e8', '#cbd5e1', 1);
+    this._poly(ctx, [[TABLE.pitchLeft, TABLE.goalBottom, 0], [TABLE.pitchLeft, TABLE.pitchBottom, 0], [TABLE.pitchLeft, TABLE.pitchBottom, wallH], [TABLE.pitchLeft, TABLE.goalBottom, wallH]], '#dce2e8', '#cbd5e1', 1);
+    this._poly(ctx, [[TABLE.pitchRight, TABLE.pitchTop, 0], [TABLE.pitchRight, TABLE.goalTop, 0], [TABLE.pitchRight, TABLE.goalTop, wallH], [TABLE.pitchRight, TABLE.pitchTop, wallH]], '#cfd6de', '#cbd5e1', 1);
+    this._poly(ctx, [[TABLE.pitchRight, TABLE.goalBottom, 0], [TABLE.pitchRight, TABLE.pitchBottom, 0], [TABLE.pitchRight, TABLE.pitchBottom, wallH], [TABLE.pitchRight, TABLE.goalBottom, wallH]], '#cfd6de', '#cbd5e1', 1);
+
+    // 6. Recessed Matte 3D Goal Pockets
+    for (const side of ['left', 'right']) {
+      const isL = side === 'left';
+      const xIn = isL ? TABLE.pitchLeft : TABLE.pitchRight;
+      const xOut = isL ? TABLE.pitchLeft - TABLE.goalDepth : TABLE.pitchRight + TABLE.goalDepth;
+      this._poly(ctx, [[xOut, TABLE.goalTop, 0], [xIn, TABLE.goalTop, 0], [xIn, TABLE.goalBottom, 0], [xOut, TABLE.goalBottom, 0]], '#111814');
+      this._poly(ctx, [[xOut, TABLE.goalTop, 0], [xOut, TABLE.goalBottom, 0], [xOut, TABLE.goalBottom, wallH], [xOut, TABLE.goalTop, wallH]], '#1d2228');
+      this._poly(ctx, [[xOut, TABLE.goalTop, 0], [xIn, TABLE.goalTop, 0], [xIn, TABLE.goalTop, wallH], [xOut, TABLE.goalTop, wallH]], '#282e36');
+      this._poly(ctx, [[xOut, TABLE.goalTop, wallH], [xIn, TABLE.goalTop, wallH], [xIn, TABLE.goalBottom, wallH], [xOut, TABLE.goalBottom, wallH]], null, '#111418', 2.6);
+      // White goal line
+      const gl1 = this._proj(xIn, TABLE.goalTop + 2, 0);
+      const gl2 = this._proj(xIn, TABLE.goalBottom - 2, 0);
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(gl1.x, gl1.y);
+      ctx.lineTo(gl2.x, gl2.y);
+      ctx.stroke();
+    }
+
+    // Matte black inner rim framing the white walls
+    this._poly(
+      ctx,
+      [[TABLE.pitchLeft, TABLE.pitchTop, wallH], [TABLE.pitchRight, TABLE.pitchTop, wallH], [TABLE.pitchRight, TABLE.pitchBottom, wallH], [TABLE.pitchLeft, TABLE.pitchBottom, wallH]],
+      null,
+      '#111418',
+      2.8
+    );
+
+    // Matte black bushings on far white inner wall
+    const rodZ = 21;
+    for (const bp of ROD_BLUEPRINTS) {
+      const rx = TABLE.pitchLeft + bp.xNorm * TABLE.pitchWidth;
+      const bFar = this._proj(rx, TABLE.pitchTop, rodZ);
+      ctx.fillStyle = '#1e2228';
+      ctx.beginPath();
+      ctx.ellipse(bFar.x, bFar.y, 11 * bFar.s, 10 * bFar.s, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  _prerenderClassicTable(ctx) {
     const W = TABLE.width;
     const H = TABLE.height;
 
@@ -416,8 +950,24 @@ export class BiliardinoRenderer {
       ctx.scale(-1, 1);
     }
 
-    // 1. Static cached wood & pitch layer
+    // 1. Static cached wood / matte pitch layer
     ctx.drawImage(this.bgCanvas, 0, 0);
+
+    if (this.tableView === 'opaco3d') {
+      this._renderOpaco3D(ctx, {
+        rods,
+        ball,
+        activePlayerRodId,
+        secondPlayerRodId,
+        activeAiRodId,
+        particles,
+        callouts,
+        time,
+        state,
+      });
+      ctx.restore();
+      return;
+    }
 
     // 2. Active rod lane highlight on felt (high-contrast warm gold so it pops instantly!)
     const activeRod = rods[activePlayerRodId];
@@ -434,13 +984,20 @@ export class BiliardinoRenderer {
             ? '74, 222, 128'
             : '255, 216, 72';
       const laneAlpha = (isChargingFwd || isChargingBack || isDampening) ? 0.26 : pulse;
+      const laneGrad = isChargingBack
+        ? this._laneGrads.cyanBase
+        : isChargingFwd
+          ? this._laneGrads.orangeBase
+          : isDampening
+            ? this._laneGrads.mintBase
+            : this._laneGrads.goldBase;
 
-      const laneGrad = ctx.createLinearGradient(activeRod.x - 46, 0, activeRod.x + 46, 0);
-      laneGrad.addColorStop(0, `rgba(${laneRgb}, 0)`);
-      laneGrad.addColorStop(0.5, `rgba(${laneRgb}, ${laneAlpha})`);
-      laneGrad.addColorStop(1, `rgba(${laneRgb}, 0)`);
+      ctx.save();
+      ctx.translate(activeRod.x, 0);
+      ctx.globalAlpha = laneAlpha;
       ctx.fillStyle = laneGrad;
-      ctx.fillRect(activeRod.x - 46, TABLE.pitchTop + 2, 92, TABLE.pitchHeight - 4);
+      ctx.fillRect(-46, TABLE.pitchTop + 2, 92, TABLE.pitchHeight - 4);
+      ctx.restore();
 
       // Subtle crisp vertical lane guide borders
       ctx.strokeStyle = `rgba(${laneRgb}, ${isChargingFwd || isChargingBack || isDampening ? 0.55 : 0.34})`;
@@ -474,12 +1031,11 @@ export class BiliardinoRenderer {
       ? rods[secondPlayerRodId]
       : null;
     if (secondRod) {
-      const sGrad = ctx.createLinearGradient(secondRod.x - 32, 0, secondRod.x + 32, 0);
-      sGrad.addColorStop(0, 'rgba(45, 212, 191, 0)');
-      sGrad.addColorStop(0.5, 'rgba(45, 212, 191, 0.14)');
-      sGrad.addColorStop(1, 'rgba(45, 212, 191, 0)');
-      ctx.fillStyle = sGrad;
-      ctx.fillRect(secondRod.x - 32, TABLE.pitchTop + 2, 64, TABLE.pitchHeight - 4);
+      ctx.save();
+      ctx.translate(secondRod.x, 0);
+      ctx.fillStyle = this._laneGrads.secondHand;
+      ctx.fillRect(-32, TABLE.pitchTop + 2, 64, TABLE.pitchHeight - 4);
+      ctx.restore();
 
       ctx.strokeStyle = 'rgba(45, 212, 191, 0.42)';
       ctx.setLineDash([6, 6]);
@@ -496,12 +1052,12 @@ export class BiliardinoRenderer {
     // Subtle AI active rod highlight
     const aiRod = rods[activeAiRodId];
     if (aiRod && state === 'playing') {
-      const aiGrad = ctx.createLinearGradient(aiRod.x - 28, 0, aiRod.x + 28, 0);
-      aiGrad.addColorStop(0, 'rgba(232, 72, 72, 0)');
-      aiGrad.addColorStop(0.5, `rgba(255, 95, 95, ${aiRod.state === 'charging' ? 0.16 : 0.06})`);
-      aiGrad.addColorStop(1, 'rgba(232, 72, 72, 0)');
-      ctx.fillStyle = aiGrad;
-      ctx.fillRect(aiRod.x - 28, TABLE.pitchTop + 2, 56, TABLE.pitchHeight - 4);
+      ctx.save();
+      ctx.translate(aiRod.x, 0);
+      ctx.globalAlpha = aiRod.state === 'charging' ? 0.16 : 0.06;
+      ctx.fillStyle = this._laneGrads.aiBase;
+      ctx.fillRect(-28, TABLE.pitchTop + 2, 56, TABLE.pitchHeight - 4);
+      ctx.restore();
     }
 
     // 3. Ball trail + ball (+ gentle pulsing ring while waiting for kickoff throw)
@@ -568,36 +1124,12 @@ export class BiliardinoRenderer {
     // Contact shadow
     ctx.beginPath();
     ctx.ellipse(ball.x + 3.5, ball.y + 5.5, ball.r * 1.02, ball.r * 0.9, 0, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.34)';
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.32)';
     ctx.fill();
 
-    // Classic glossy white/ivory cork ball
-    const grad = ctx.createRadialGradient(
-      ball.x - ball.r * 0.34,
-      ball.y - ball.r * 0.34,
-      ball.r * 0.12,
-      ball.x,
-      ball.y,
-      ball.r
-    );
-    grad.addColorStop(0, '#ffffff');
-    grad.addColorStop(0.58, '#f0ece1');
-    grad.addColorStop(0.88, '#cfc7b4');
-    grad.addColorStop(1, '#9e9583');
-
-    ctx.beginPath();
-    ctx.arc(ball.x, ball.y, ball.r, 0, Math.PI * 2);
-    ctx.fillStyle = grad;
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(60, 50, 35, 0.32)';
-    ctx.lineWidth = 1;
-    ctx.stroke();
-
-    // Subtle specular gleam
-    ctx.beginPath();
-    ctx.ellipse(ball.x - 4.2, ball.y - 4.8, 3.6, 2.2, -0.6, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
-    ctx.fill();
+    const sprite = this.tableView === 'opaco2d' ? this._ballMatteSprite : this._ballClassicSprite;
+    const size = this._ballLogicalSize;
+    ctx.drawImage(sprite, ball.x - size * 0.5, ball.y - size * 0.5, size, size);
   }
 
   _drawRodShaftAndBumpers(ctx, rod, isPlayerActive, isSecondHand, time) {
@@ -612,57 +1144,72 @@ export class BiliardinoRenderer {
     const topY = isBlue ? TABLE.pitchTop - 16 : 12;
     const botY = isBlue ? TABLE.height - 12 : TABLE.pitchBottom + 16;
 
-    const steelGrad = ctx.createLinearGradient(x - 4.5, 0, x + 4.5, 0);
     const useGlow = this.quality !== 'performance';
+    ctx.save();
+    ctx.translate(x, 0);
     if (isPlayerActive) {
       const isBack = rod.state === 'backCharging';
       const isFwd = rod.state === 'charging';
       const isStop = !!rod.dampening && !isBack && !isFwd;
-      ctx.save();
       if (useGlow) {
-        ctx.shadowColor = isBack ? '#38e8ff' : isFwd ? '#ff9d2e' : isStop ? '#4ade80' : '#ffd43b';
-        ctx.shadowBlur = 16;
+        // Zero-blur layered soft halo matching active glow color
+        const haloRgb = isBack ? '56, 232, 255' : isFwd ? '255, 157, 46' : isStop ? '74, 222, 128' : '255, 212, 59';
+        ctx.fillStyle = `rgba(${haloRgb}, 0.14)`;
+        ctx.fillRect(-13, topY, 26, botY - topY);
+        ctx.fillStyle = `rgba(${haloRgb}, 0.28)`;
+        ctx.fillRect(-8.5, topY, 17, botY - topY);
       }
-      steelGrad.addColorStop(0, isBack ? '#0e7490' : isStop ? '#166534' : '#9c6e0c');
-      steelGrad.addColorStop(0.35, '#fffdf2');
-      steelGrad.addColorStop(0.65, isBack ? '#67e8f9' : isFwd ? '#ffb454' : isStop ? '#86efac' : '#ffe066');
-      steelGrad.addColorStop(1, isBack ? '#155e75' : isStop ? '#14532d' : '#855808');
-      ctx.fillStyle = steelGrad;
-      ctx.fillRect(x - 5.5, topY, 11, botY - topY);
-      ctx.restore();
+      ctx.fillStyle = isBack
+        ? this._shaftGrads.cyan
+        : isFwd
+          ? this._shaftGrads.orange
+          : isStop
+            ? this._shaftGrads.mint
+            : this._shaftGrads.gold;
+      ctx.fillRect(-5.5, topY, 11, botY - topY);
     } else if (isSecondHand) {
-      ctx.save();
       if (useGlow) {
-        ctx.shadowColor = '#2dd4bf';
-        ctx.shadowBlur = 12;
+        ctx.fillStyle = 'rgba(45, 212, 191, 0.14)';
+        ctx.fillRect(-11, topY, 22, botY - topY);
+        ctx.fillStyle = 'rgba(45, 212, 191, 0.26)';
+        ctx.fillRect(-7.5, topY, 15, botY - topY);
       }
-      steelGrad.addColorStop(0, '#115e59');
-      steelGrad.addColorStop(0.38, '#f0fdfa');
-      steelGrad.addColorStop(0.68, '#5eead4');
-      steelGrad.addColorStop(1, '#134e4a');
-      ctx.fillStyle = steelGrad;
-      ctx.fillRect(x - 5, topY, 10, botY - topY);
-      ctx.restore();
+      ctx.fillStyle = this._shaftGrads.teal;
+      ctx.fillRect(-5, topY, 10, botY - topY);
     } else {
-      steelGrad.addColorStop(0, '#5d6368');
-      steelGrad.addColorStop(0.35, '#f2f5f7');
-      steelGrad.addColorStop(0.68, '#b5bcc2');
-      steelGrad.addColorStop(1, '#4c5257');
-      ctx.fillStyle = steelGrad;
-      ctx.fillRect(x - 4.5, topY, 9, botY - topY);
+      ctx.fillStyle = this._shaftGrads.neutral;
+      ctx.fillRect(-4.5, topY, 9, botY - topY);
     }
+    ctx.restore();
 
     // Rubber spring bumpers near top and bottom pitch walls
-    const drawBumper = (by, flash) => {
-      ctx.fillStyle = flash > 0.1 ? '#f3b755' : '#1b1d1f';
-      this._roundRect(ctx, x - 9, by, 18, Math.max(8, TABLE.wallBumperPad - 2), 4);
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(255,255,255,0.18)';
-      ctx.lineWidth = 1;
-      ctx.stroke();
-    };
-    drawBumper(TABLE.pitchTop + 1, rod.bumperFlashTop);
-    drawBumper(TABLE.pitchBottom - TABLE.wallBumperPad + 1, rod.bumperFlashBot);
+    if (this.tableView === 'opaco2d') {
+      // Matte steel coiled springs matching the Italian table style
+      ctx.strokeStyle = (rod.bumperFlashTop > 0.1) ? '#f3b755' : '#64748b';
+      ctx.lineWidth = 2.2;
+      for (let i = 0; i < 3; i++) {
+        ctx.beginPath();
+        ctx.ellipse(x, TABLE.pitchTop + 4 + i * 3.8, 8.5, 2.2, 0.1, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = (rod.bumperFlashBot > 0.1) ? '#f3b755' : '#64748b';
+      for (let i = 0; i < 3; i++) {
+        ctx.beginPath();
+        ctx.ellipse(x, TABLE.pitchBottom - 4 - i * 3.8, 8.5, 2.2, -0.1, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    } else {
+      const drawBumper = (by, flash) => {
+        ctx.fillStyle = flash > 0.1 ? '#f3b755' : '#1b1d1f';
+        this._roundRect(ctx, x - 9, by, 18, Math.max(8, TABLE.wallBumperPad - 2), 4);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255,255,255,0.18)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      };
+      drawBumper(TABLE.pitchTop + 1, rod.bumperFlashTop);
+      drawBumper(TABLE.pitchBottom - TABLE.wallBumperPad + 1, rod.bumperFlashBot);
+    }
 
     // Authentic rubber stop blocks on goalkeeper rods showing goal-line travel limit
     if (rod.role === 'Portiere') {
@@ -685,54 +1232,57 @@ export class BiliardinoRenderer {
     const handleH = 48;
     const handleW = isPlayerActive ? 24 : 20;
 
-    // Active glow halo behind handle (distinct high-contrast gold / cyan / orange / mint!)
+    // Active glow halo behind handle (zero-blur concentric halos!)
     if (isPlayerActive) {
       const gPulse = 0.72 + 0.24 * Math.sin(time * 6.5);
       const isBack = rod.state === 'backCharging';
       const isFwd = rod.state === 'charging';
       const isStop = !!rod.dampening && !isBack && !isFwd;
-      const glowHex = isBack ? '#38e8ff' : isFwd ? '#ff9429' : isStop ? '#4ade80' : '#ffd43b';
-      const glowRgba = isBack
-        ? `rgba(56, 232, 255, ${gPulse})`
+      const glowRgb = isBack
+        ? '56, 232, 255'
         : isFwd
-          ? `rgba(255, 148, 41, ${gPulse})`
+          ? '255, 148, 41'
           : isStop
-            ? `rgba(74, 222, 128, ${gPulse})`
-            : `rgba(255, 212, 59, ${gPulse})`;
-      ctx.save();
+            ? '74, 222, 128'
+            : '255, 212, 59';
       if (useGlow) {
-        ctx.shadowColor = glowHex;
-        ctx.shadowBlur = 22 + rod.handlePulse * 14;
+        const extra = 4 + rod.handlePulse * 6;
+        ctx.fillStyle = `rgba(${glowRgb}, ${0.14 * gPulse})`;
+        this._roundRect(ctx, x - handleW / 2 - (8 + extra), handleY - (8 + extra), handleW + (16 + extra * 2), handleH + (16 + extra * 2), 14);
+        ctx.fill();
+        ctx.fillStyle = `rgba(${glowRgb}, ${0.30 * gPulse})`;
+        this._roundRect(ctx, x - handleW / 2 - 7, handleY - 7, handleW + 14, handleH + 14, 11);
+        ctx.fill();
       }
-      ctx.fillStyle = glowRgba;
+      ctx.fillStyle = `rgba(${glowRgb}, ${gPulse})`;
       this._roundRect(ctx, x - handleW / 2 - 4, handleY - 4, handleW + 8, handleH + 8, 9);
       ctx.fill();
-      ctx.restore();
     } else if (isSecondHand) {
-      ctx.save();
       if (useGlow) {
-        ctx.shadowColor = '#2dd4bf';
-        ctx.shadowBlur = 14;
+        ctx.fillStyle = 'rgba(45, 212, 191, 0.22)';
+        this._roundRect(ctx, x - handleW / 2 - 8, handleY - 8, handleW + 16, handleH + 16, 12);
+        ctx.fill();
       }
       ctx.fillStyle = 'rgba(45, 212, 191, 0.58)';
       this._roundRect(ctx, x - handleW / 2 - 3, handleY - 3, handleW + 6, handleH + 6, 8);
       ctx.fill();
-      ctx.restore();
     }
 
-    const hGrad = ctx.createLinearGradient(x - handleW / 2, 0, x + handleW / 2, 0);
-    if (isBlue) {
-      hGrad.addColorStop(0, rod.raiseBlend > 0.4 ? '#1d2d45' : '#10346b');
-      hGrad.addColorStop(0.38, isPlayerActive ? '#5aa7ff' : (rod.raiseBlend > 0.4 ? '#4a6a96' : '#2e72d8'));
-      hGrad.addColorStop(1, rod.raiseBlend > 0.4 ? '#121d2c' : '#0b2247');
-    } else {
-      hGrad.addColorStop(0, '#5a1313');
-      hGrad.addColorStop(0.38, '#e14848');
-      hGrad.addColorStop(1, '#3b0b0b');
-    }
+    const hHalfW = handleW * 0.5;
+    const hSet = this._handleGrads[hHalfW] || this._handleGrads[10];
+    const hGrad = this.tableView === 'opaco2d'
+      ? (isPlayerActive ? hSet.matteActive : hSet.matte)
+      : isBlue
+        ? (rod.raiseBlend > 0.4
+          ? (isPlayerActive ? hSet.blueRaisedActive : hSet.blueRaised)
+          : (isPlayerActive ? hSet.blueActive : hSet.blue))
+        : hSet.red;
+    ctx.save();
+    ctx.translate(x, handleY);
     ctx.fillStyle = hGrad;
-    this._roundRect(ctx, x - handleW / 2, handleY, handleW, handleH, 6);
+    this._roundRect(ctx, -hHalfW, 0, handleW, handleH, 6);
     ctx.fill();
+    ctx.restore();
 
     // Grip grooves on handle
     ctx.strokeStyle = 'rgba(0, 0, 0, 0.35)';
@@ -786,9 +1336,6 @@ export class BiliardinoRenderer {
     const bodyShift = Math.sin(angle) * 8 * dir;
     const liftHeight = Math.max(0, 1 - Math.cos(angle)) * 10;
 
-    const jerseyMain = isBlue ? '#1f70eb' : '#d93838';
-    const jerseyLight = isBlue ? '#5ba2ff' : '#ff6b6b';
-    const jerseyDark = isBlue ? '#0f3c87' : '#7f1b1b';
     const shortsColor = isBlue ? '#16253b' : '#f2efe9';
 
     const hw = TABLE.figureHalfW;
@@ -804,40 +1351,24 @@ export class BiliardinoRenderer {
 
       // Forward swing motion blur arc
       if (rod.state === 'swing' && angle > -0.45 && angle < 0.96) {
-        const arcGrad = ctx.createLinearGradient(fx - 14 * dir, fy, fx + (TABLE.figureReach + 6) * dir, fy);
-        arcGrad.addColorStop(0, 'rgba(255, 255, 255, 0)');
-        arcGrad.addColorStop(1, rod.swingPeakPower >= 0.76
-          ? 'rgba(255, 210, 100, 0.58)'
-          : 'rgba(255, 255, 255, 0.38)');
-        ctx.fillStyle = arcGrad;
-        this._roundRect(
-          ctx,
-          dir > 0 ? fx - 6 : fx - (TABLE.figureReach + 4),
-          fy - hh + 1,
-          TABLE.figureReach + 10,
-          hh * 2 - 2,
-          8
-        );
+        ctx.save();
+        ctx.translate(fx, fy);
+        if (dir < 0) ctx.scale(-1, 1);
+        ctx.fillStyle = rod.swingPeakPower >= 0.76 ? this._swingGrads.fwdSuper : this._swingGrads.fwdNormal;
+        this._roundRect(ctx, -6, -hh + 1, TABLE.figureReach + 10, hh * 2 - 2, 8);
         ctx.fill();
+        ctx.restore();
       }
 
       // Backward kick swing trail (right-click release!)
       if (rod.state === 'backSwing' && angle < 0.45 && angle > -1.06) {
-        const arcGrad = ctx.createLinearGradient(fx + 14 * dir, fy, fx - (TABLE.figureReach + 6) * dir, fy);
-        arcGrad.addColorStop(0, 'rgba(255, 255, 255, 0)');
-        arcGrad.addColorStop(1, rod.swingPeakPower >= 0.76
-          ? 'rgba(130, 225, 255, 0.62)'
-          : 'rgba(160, 220, 255, 0.44)');
-        ctx.fillStyle = arcGrad;
-        this._roundRect(
-          ctx,
-          dir > 0 ? fx - (TABLE.figureReach + 4) : fx - 6,
-          fy - hh + 1,
-          TABLE.figureReach + 10,
-          hh * 2 - 2,
-          8
-        );
+        ctx.save();
+        ctx.translate(fx, fy);
+        if (dir < 0) ctx.scale(-1, 1);
+        ctx.fillStyle = rod.swingPeakPower >= 0.76 ? this._swingGrads.backSuper : this._swingGrads.backNormal;
+        this._roundRect(ctx, -(TABLE.figureReach + 4), -hh + 1, TABLE.figureReach + 10, hh * 2 - 2, 8);
         ctx.fill();
+        ctx.restore();
       }
 
       // Dynamic figure drop shadow (stretches when winding back/forward)
@@ -852,23 +1383,29 @@ export class BiliardinoRenderer {
       );
       ctx.fill();
 
-      // High-contrast active selection ring underneath player figure
+      // High-contrast active selection ring underneath player figure (zero-blur layered glow!)
       const useRingGlow = this.quality !== 'performance';
       if (isPlayerActive) {
         const rPulse = 0.72 + 0.22 * Math.sin(time * 6.5);
         const isChargingFwd = rod.state === 'charging';
         const isChargingBack = rod.state === 'backCharging';
         const isStop = !!rod.dampening && !isChargingFwd && !isChargingBack;
-        ctx.save();
+        const glowRgb = isChargingBack
+          ? '56, 232, 255'
+          : isChargingFwd
+            ? '255, 148, 41'
+            : isStop
+              ? '74, 222, 128'
+              : '255, 212, 59';
+        ctx.beginPath();
+        ctx.ellipse(fx, fy, hw + 10, hh + 6.5, 0, 0, Math.PI * 2);
         if (useRingGlow) {
-          ctx.shadowColor = isChargingBack
-            ? '#38e8ff'
-            : isChargingFwd
-              ? '#ff9429'
-              : isStop
-                ? '#4ade80'
-                : '#ffd43b';
-          ctx.shadowBlur = 12;
+          ctx.strokeStyle = `rgba(${glowRgb}, 0.18)`;
+          ctx.lineWidth = 10;
+          ctx.stroke();
+          ctx.strokeStyle = `rgba(${glowRgb}, 0.34)`;
+          ctx.lineWidth = 6;
+          ctx.stroke();
         }
         ctx.strokeStyle = isChargingFwd
           ? `rgba(255, 152, 48, ${0.75 + rod.charge * 0.25})`
@@ -878,22 +1415,61 @@ export class BiliardinoRenderer {
               ? 'rgba(74, 222, 128, 0.92)'
               : `rgba(255, 222, 82, ${rPulse})`;
         ctx.lineWidth = (isChargingFwd || isChargingBack || isStop) ? 3.2 : 2.8;
-        ctx.beginPath();
-        ctx.ellipse(fx, fy, hw + 10, hh + 6.5, 0, 0, Math.PI * 2);
         ctx.stroke();
-        ctx.restore();
       } else if (isSecondHand) {
-        ctx.save();
+        ctx.beginPath();
+        ctx.ellipse(fx, fy, hw + 8.5, hh + 5.5, 0, 0, Math.PI * 2);
         if (useRingGlow) {
-          ctx.shadowColor = '#2dd4bf';
-          ctx.shadowBlur = 8;
+          ctx.strokeStyle = 'rgba(45, 212, 191, 0.24)';
+          ctx.lineWidth = 7;
+          ctx.stroke();
         }
         ctx.strokeStyle = 'rgba(45, 212, 191, 0.78)';
         ctx.lineWidth = 2.2;
-        ctx.beginPath();
-        ctx.ellipse(fx, fy, hw + 8.5, hh + 5.5, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      if (this.tableView === 'opaco2d') {
+        // Matte monochrome molded Italian figures (Cobalt Blue & Red-Orange, zero glare)
+        const cDark = isBlue ? '#154296' : '#9c280d';
+
+        // Matte rectangular foosball foot
+        const footX = fx + footOffset;
+        const footW = 24 + Math.abs(Math.sin(angle)) * 14;
+        const footH = Math.round(hh * 1.12);
+        ctx.fillStyle = cDark;
+        this._roundRect(ctx, footX - footW / 2, fy - footH / 2, footW, footH, 5);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.28)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+
+        // Matte molded torso (exact 2*hw x 2*hh proportions)
+        const tx = fx + bodyShift;
+        ctx.save();
+        ctx.translate(tx, fy);
+        ctx.fillStyle = isBlue ? this._torsoGrads.blueMatte : this._torsoGrads.redMatte;
+        this._roundRect(ctx, -hw, -hh, hw * 2, hh * 2, 8);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.30)';
+        ctx.lineWidth = 1.3;
         ctx.stroke();
         ctx.restore();
+
+        // Matte monochrome head
+        const hx = fx - footOffset * 0.36;
+        const headR = 9.4;
+        ctx.save();
+        ctx.translate(hx, fy);
+        ctx.beginPath();
+        ctx.arc(0, 0, headR, 0, Math.PI * 2);
+        ctx.fillStyle = isBlue ? this._headGrads.blueMatte : this._headGrads.redMatte;
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.26)';
+        ctx.lineWidth = 1.1;
+        ctx.stroke();
+        ctx.restore();
+        continue;
       }
 
       // Feet / extended kick blade matching extended collision reach
@@ -914,12 +1490,10 @@ export class BiliardinoRenderer {
 
       // Torso / Broad sculpted foosball shoulders
       const tx = fx + bodyShift;
-      const tGrad = ctx.createLinearGradient(tx - hw, fy - hh, tx + hw, fy + hh);
-      tGrad.addColorStop(0, jerseyLight);
-      tGrad.addColorStop(0.5, jerseyMain);
-      tGrad.addColorStop(1, jerseyDark);
-      ctx.fillStyle = tGrad;
-      this._roundRect(ctx, tx - hw, fy - hh, hw * 2, hh * 2, 8);
+      ctx.save();
+      ctx.translate(tx, fy);
+      ctx.fillStyle = isBlue ? this._torsoGrads.blueClassic : this._torsoGrads.redClassic;
+      this._roundRect(ctx, -hw, -hh, hw * 2, hh * 2, 8);
       ctx.fill();
       ctx.strokeStyle = 'rgba(0, 0, 0, 0.38)';
       ctx.lineWidth = 1.4;
@@ -927,18 +1501,17 @@ export class BiliardinoRenderer {
 
       // Classic jersey shoulder stripe
       ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
-      ctx.fillRect(tx - 2.5, fy - hh + 2, 5, hh * 2 - 4);
+      ctx.fillRect(-2.5, -hh + 2, 5, hh * 2 - 4);
+      ctx.restore();
 
       // Player head (tilts opposite the feet when kicking back/forward!)
       const hx = fx - footOffset * 0.36;
       const headR = 9.4;
+      ctx.save();
+      ctx.translate(hx, fy);
       ctx.beginPath();
-      ctx.arc(hx, fy, headR, 0, Math.PI * 2);
-      const hGrad = ctx.createRadialGradient(hx - 2.8, fy - 2.8, 1, hx, fy, headR);
-      hGrad.addColorStop(0, '#ffd9b3');
-      hGrad.addColorStop(0.75, '#e2a878');
-      hGrad.addColorStop(1, '#a86e42');
-      ctx.fillStyle = hGrad;
+      ctx.arc(0, 0, headR, 0, Math.PI * 2);
+      ctx.fillStyle = this._headGrads.skin;
       ctx.fill();
       ctx.strokeStyle = 'rgba(0,0,0,0.32)';
       ctx.lineWidth = 1.1;
@@ -947,14 +1520,15 @@ export class BiliardinoRenderer {
       // Hair cap facing back of head
       ctx.beginPath();
       ctx.arc(
-        hx - dir * 1.6,
-        fy,
+        -dir * 1.6,
+        0,
         headR - 0.8,
         dir > 0 ? Math.PI * 0.52 : -Math.PI * 0.48,
         dir > 0 ? Math.PI * 1.48 : Math.PI * 0.48
       );
       ctx.fillStyle = isBlue ? '#2a1d14' : '#3a2214';
       ctx.fill();
+      ctx.restore();
     }
 
     ctx.restore();
@@ -1016,21 +1590,14 @@ export class BiliardinoRenderer {
     ctx.lineWidth = 1.4;
     ctx.stroke();
 
-    // Fill from bottom up
+    // Fill from bottom up using cached vertical gradient
     const fillH = Math.max(4, barH * p);
-    const fillGrad = ctx.createLinearGradient(0, by + barH, 0, by);
-    if (isBack) {
-      fillGrad.addColorStop(0, '#38bdf8');
-      fillGrad.addColorStop(0.55, '#60a5fa');
-      fillGrad.addColorStop(1, '#c084fc');
-    } else {
-      fillGrad.addColorStop(0, '#36d17f');
-      fillGrad.addColorStop(0.55, '#f2be42');
-      fillGrad.addColorStop(1, '#ff5252');
-    }
-    ctx.fillStyle = fillGrad;
-    this._roundRect(ctx, bx, by + (barH - fillH), barW, fillH, 4);
+    ctx.save();
+    ctx.translate(bx, by);
+    ctx.fillStyle = isBack ? this._chargeGrads.back : this._chargeGrads.fwd;
+    this._roundRect(ctx, 0, barH - fillH, barW, fillH, 4);
     ctx.fill();
+    ctx.restore();
 
     // Direction chevron hint relative to rod.dir (forward -> opponent goal, backward -> own goal)
     const arrowY = rod.y;
@@ -1087,6 +1654,458 @@ export class BiliardinoRenderer {
         c.text,
         c.x,
         c.y,
+        '900 18px Outfit, sans-serif',
+        c.color || '#ffe28a',
+        'rgba(0, 0, 0, 0.72)',
+        4
+      );
+      ctx.restore();
+    }
+  }
+
+  _renderOpaco3D(ctx, {
+    rods,
+    ball,
+    activePlayerRodId,
+    secondPlayerRodId,
+    activeAiRodId,
+    particles,
+    callouts,
+    time,
+    state,
+  }) {
+    const useGlow = this.quality !== 'performance';
+
+    // 1. Active rod lane highlight projected on pitch (z = 0)
+    const activeRod = rods[activePlayerRodId];
+    if (activeRod) {
+      const isChargingFwd = activeRod.state === 'charging';
+      const isChargingBack = activeRod.state === 'backCharging';
+      const isDampening = !!activeRod.dampening && !isChargingFwd && !isChargingBack;
+      const pulse = 0.14 + 0.04 * Math.sin(time * 5.2);
+      const laneRgb = isChargingBack
+        ? '72, 219, 251'
+        : isChargingFwd
+          ? '255, 165, 48'
+          : isDampening
+            ? '74, 222, 128'
+            : '255, 216, 72';
+      const laneAlpha = (isChargingFwd || isChargingBack || isDampening) ? 0.22 : pulse;
+
+      this._poly(
+        ctx,
+        [
+          [activeRod.x - 28, TABLE.pitchTop + 2, 0],
+          [activeRod.x + 28, TABLE.pitchTop + 2, 0],
+          [activeRod.x + 28, TABLE.pitchBottom - 2, 0],
+          [activeRod.x - 28, TABLE.pitchBottom - 2, 0],
+        ],
+        `rgba(${laneRgb}, ${laneAlpha})`,
+        `rgba(${laneRgb}, ${isChargingFwd || isChargingBack || isDampening ? 0.52 : 0.36})`,
+        1.5
+      );
+
+      // Top & bottom rail pointer triangles on top deck (z = 34)
+      const ptTopL = this._proj(activeRod.x - 9, TABLE.pitchTop - 13, 34);
+      const ptTopR = this._proj(activeRod.x + 9, TABLE.pitchTop - 13, 34);
+      const ptTopC = this._proj(activeRod.x, TABLE.pitchTop - 1, 34);
+      ctx.fillStyle = `rgb(${laneRgb})`;
+      ctx.beginPath();
+      ctx.moveTo(ptTopL.x, ptTopL.y);
+      ctx.lineTo(ptTopR.x, ptTopR.y);
+      ctx.lineTo(ptTopC.x, ptTopC.y);
+      ctx.closePath();
+      ctx.fill();
+
+      const ptBotL = this._proj(activeRod.x - 9, TABLE.pitchBottom + 13, 34);
+      const ptBotR = this._proj(activeRod.x + 9, TABLE.pitchBottom + 13, 34);
+      const ptBotC = this._proj(activeRod.x, TABLE.pitchBottom + 1, 34);
+      ctx.beginPath();
+      ctx.moveTo(ptBotL.x, ptBotL.y);
+      ctx.lineTo(ptBotR.x, ptBotR.y);
+      ctx.lineTo(ptBotC.x, ptBotC.y);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // 1b. Second-hand rod lane highlight (teal/mint)
+    const secondRod = secondPlayerRodId >= 0 && secondPlayerRodId !== activePlayerRodId
+      ? rods[secondPlayerRodId]
+      : null;
+    if (secondRod) {
+      this._poly(
+        ctx,
+        [
+          [secondRod.x - 22, TABLE.pitchTop + 2, 0],
+          [secondRod.x + 22, TABLE.pitchTop + 2, 0],
+          [secondRod.x + 22, TABLE.pitchBottom - 2, 0],
+          [secondRod.x - 22, TABLE.pitchBottom - 2, 0],
+        ],
+        'rgba(45, 212, 191, 0.13)',
+        'rgba(45, 212, 191, 0.42)',
+        1.4
+      );
+    }
+
+    // Subtle AI active rod highlight
+    const aiRod = rods[activeAiRodId];
+    if (aiRod && state === 'playing') {
+      this._poly(
+        ctx,
+        [
+          [aiRod.x - 24, TABLE.pitchTop + 2, 0],
+          [aiRod.x + 24, TABLE.pitchTop + 2, 0],
+          [aiRod.x + 24, TABLE.pitchBottom - 2, 0],
+          [aiRod.x - 24, TABLE.pitchBottom - 2, 0],
+        ],
+        `rgba(255, 95, 95, ${aiRod.state === 'charging' ? 0.14 : 0.06})`
+      );
+    }
+
+    // 2. Kickoff ring + ball trail + matte 3D ball
+    if (state === 'kickoff') {
+      const kPulse = 0.5 + 0.5 * Math.sin(time * 6.5);
+      const kp = this._proj(ball.x, ball.y, 1);
+      ctx.save();
+      ctx.strokeStyle = `rgba(255, 224, 102, ${0.42 + 0.45 * kPulse})`;
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.ellipse(kp.x, kp.y, (ball.r + 7 + kPulse * 9) * kp.s, (ball.r + 6 + kPulse * 8) * kp.s, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    for (let i = 0; i < ball.trail.length; i++) {
+      const pt = ball.trail[i];
+      if (pt.alpha <= 0.02) continue;
+      const frac = (i + 1) / ball.trail.length;
+      const tp = this._proj(pt.x, pt.y, 4);
+      ctx.beginPath();
+      ctx.arc(tp.x, tp.y, ball.r * tp.s * (0.4 + 0.45 * frac), 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(241, 245, 249, ${pt.alpha * 0.24 * frac})`;
+      ctx.fill();
+    }
+
+    const bSh = this._proj(ball.x + 4, ball.y + 5, 0);
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.30)';
+    ctx.beginPath();
+    ctx.ellipse(bSh.x, bSh.y, ball.r * bSh.s, ball.r * bSh.s * 0.85, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    const bp = this._proj(ball.x, ball.y, 7);
+    const drawSize = this._ballLogicalSize * bp.s;
+    ctx.drawImage(this._ballMatteSprite, bp.x - drawSize * 0.5, bp.y - drawSize * 0.5, drawSize, drawSize);
+
+    // 3. Elevated satin matte steel rods (z = 21) + springs + GK stops + matte black handles
+    const rodZ = 21;
+    for (const rod of rods) {
+      const isPlayerActive = rod.id === activePlayerRodId;
+      const isSecondHand = rod.id === secondPlayerRodId && !isPlayerActive;
+      const isBlue = rod.team === 'blue';
+      const isBack = rod.state === 'backCharging';
+      const isFwd = rod.state === 'charging';
+      const isStop = !!rod.dampening && !isBack && !isFwd;
+
+      // Soft rod shadow on pitch (z = 0)
+      const sh1 = this._proj(rod.x + 6, TABLE.pitchTop + 2, 0);
+      const sh2 = this._proj(rod.x + 6, TABLE.pitchBottom - 2, 0);
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.20)';
+      ctx.lineWidth = 6.5;
+      ctx.beginPath();
+      ctx.moveTo(sh1.x, sh1.y);
+      ctx.lineTo(sh2.x, sh2.y);
+      ctx.stroke();
+
+      // Satin matte steel shaft
+      const topY = isBlue ? TABLE.pitchTop - 12 : 10;
+      const botY = isBlue ? TABLE.height - 6 : TABLE.pitchBottom + 12;
+      const p1 = this._proj(rod.x, topY, rodZ);
+      const p2 = this._proj(rod.x, botY, rodZ);
+
+      const activeCol = isBack ? '#38e8ff' : isFwd ? '#fb923c' : isStop ? '#4ade80' : '#eab308';
+      const activeHi = isBack ? '#cffafe' : isFwd ? '#fed7aa' : isStop ? '#bbf7d0' : '#fef08a';
+
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(p1.x, p1.y);
+      ctx.lineTo(p2.x, p2.y);
+      if (useGlow && (isPlayerActive || isSecondHand)) {
+        ctx.strokeStyle = isPlayerActive ? activeCol : '#2dd4bf';
+        ctx.globalAlpha = 0.22;
+        ctx.lineWidth = isPlayerActive ? 16 : 13;
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
+      ctx.strokeStyle = isPlayerActive ? activeCol : (isSecondHand ? '#2dd4bf' : '#94a3b8');
+      ctx.lineWidth = isPlayerActive ? 8.5 : (isSecondHand ? 8 : 7.5);
+      ctx.stroke();
+
+      ctx.strokeStyle = isPlayerActive ? activeHi : (isSecondHand ? '#ccfbf1' : '#cbd5e1');
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(p1.x - 1, p1.y);
+      ctx.lineTo(p2.x - 1, p2.y);
+      ctx.stroke();
+
+      // Matte coiled springs near top & bottom walls
+      ctx.lineWidth = 2.2;
+      ctx.strokeStyle = rod.bumperFlashTop > 0.1 ? '#f3b755' : '#64748b';
+      for (let i = 0; i < 3; i++) {
+        const st = this._proj(rod.x, TABLE.pitchTop + 7 + i * 5.2, rodZ);
+        ctx.beginPath();
+        ctx.ellipse(st.x, st.y, 8.2 * st.s, 3 * st.s, 0.12, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = rod.bumperFlashBot > 0.1 ? '#f3b755' : '#64748b';
+      for (let i = 0; i < 3; i++) {
+        const sb = this._proj(rod.x, TABLE.pitchBottom - 7 - i * 5.2, rodZ);
+        ctx.beginPath();
+        ctx.ellipse(sb.x, sb.y, 8.2 * sb.s, 3 * sb.s, -0.12, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // Authentic goalkeeper rubber stop blocks
+      if (rod.role === 'Portiere') {
+        const stopTop = this._proj(rod.x, rod.minY - TABLE.figureHalfH - 7, rodZ);
+        const stopBot = this._proj(rod.x, rod.maxY + TABLE.figureHalfH + 7, rodZ);
+        for (const [sp, flash] of [[stopTop, rod.bumperFlashTop], [stopBot, rod.bumperFlashBot]]) {
+          ctx.fillStyle = flash > 0.1 ? '#f3b755' : '#262a2e';
+          this._roundRect(ctx, sp.x - 8 * sp.s, sp.y - 4.5 * sp.s, 16 * sp.s, 9 * sp.s, 3);
+          ctx.fill();
+        }
+      }
+
+      // Matte black ergonomic handles
+      const hStart = isBlue ? TABLE.pitchBottom + 16 : 6;
+      const hEnd = isBlue ? TABLE.height + 4 : TABLE.pitchTop - 16;
+      const hp1 = this._proj(rod.x, hStart, rodZ);
+      const hp2 = this._proj(rod.x, hEnd, rodZ);
+
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(hp1.x, hp1.y);
+      ctx.lineTo(hp2.x, hp2.y);
+      if (useGlow && (isPlayerActive || isSecondHand)) {
+        ctx.strokeStyle = isPlayerActive ? activeCol : '#2dd4bf';
+        ctx.globalAlpha = 0.22;
+        ctx.lineWidth = isPlayerActive ? (30 + rod.handlePulse * 6) : 24;
+        ctx.stroke();
+        ctx.globalAlpha = 0.42;
+        ctx.lineWidth = isPlayerActive ? 26 : 21;
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
+      ctx.strokeStyle = '#181b20';
+      ctx.lineWidth = isPlayerActive ? 22 : 17;
+      ctx.stroke();
+
+      if (isPlayerActive || isSecondHand) {
+        ctx.strokeStyle = isPlayerActive ? activeCol : '#2dd4bf';
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.moveTo(hp1.x, hp1.y);
+        ctx.lineTo(hp2.x, hp2.y);
+        ctx.stroke();
+      }
+
+      if (isPlayerActive || isSecondHand) {
+        const hMid = this._proj(rod.x, (hStart + hEnd) * 0.5, rodZ + 2);
+        this._drawUprightText(
+          ctx,
+          rod.short,
+          hMid.x,
+          hMid.y,
+          '800 10.5px Outfit, sans-serif',
+          isPlayerActive ? '#ffffff' : '#ccfbf1'
+        );
+      }
+    }
+
+    // 4. Depth-sorted matte monochrome molded figures (reused array pool -> zero allocations)
+    const figs = this._figs3d;
+    let figCount = 0;
+    for (const rod of rods) {
+      const isPlayerActive = rod.id === activePlayerRodId;
+      const isSecondHand = rod.id === secondPlayerRodId && !isPlayerActive;
+      for (const off of rod.offsets) {
+        let entry = figs[figCount];
+        if (!entry) {
+          entry = { rod: null, fy: 0, isPlayerActive: false, isSecondHand: false };
+          figs[figCount] = entry;
+        }
+        entry.rod = rod;
+        entry.fy = rod.y + off;
+        entry.isPlayerActive = isPlayerActive;
+        entry.isSecondHand = isSecondHand;
+        figCount++;
+      }
+    }
+    figs.length = figCount;
+    figs.sort((a, b) => a.fy - b.fy);
+
+    const hw = TABLE.figureHalfW;
+    const hh = TABLE.figureHalfH;
+    for (const item of figs) {
+      const { rod, fy, isPlayerActive, isSecondHand } = item;
+      const isBlue = rod.team === 'blue';
+      const dir = rod.dir;
+      const angle = rod.angle;
+      const footOff = Math.sin(angle) * 44 * dir;
+      const bodyShift = Math.sin(angle) * 6 * dir;
+      const headOff = -Math.sin(angle) * 15 * dir;
+      const raiseAlpha = 1 - 0.56 * (rod.raiseBlend || 0);
+
+      ctx.save();
+      ctx.globalAlpha = raiseAlpha;
+
+      // Forward / backward swing motion trails projected on z = 6
+      if (rod.state === 'swing' && angle > -0.45 && angle < 0.96) {
+        const x1 = dir > 0 ? rod.x - 6 : rod.x - (TABLE.figureReach + 4);
+        const x2 = x1 + TABLE.figureReach + 10;
+        this._poly(
+          ctx,
+          [[x1, fy - hh + 2, 6], [x2, fy - hh + 2, 6], [x2, fy + hh - 2, 6], [x1, fy + hh - 2, 6]],
+          rod.swingPeakPower >= 0.76 ? 'rgba(255, 210, 100, 0.36)' : 'rgba(255, 255, 255, 0.24)'
+        );
+      } else if (rod.state === 'backSwing' && angle < 0.45 && angle > -1.06) {
+        const x1 = dir > 0 ? rod.x - (TABLE.figureReach + 4) : rod.x - 6;
+        const x2 = x1 + TABLE.figureReach + 10;
+        this._poly(
+          ctx,
+          [[x1, fy - hh + 2, 6], [x2, fy - hh + 2, 6], [x2, fy + hh - 2, 6], [x1, fy + hh - 2, 6]],
+          rod.swingPeakPower >= 0.76 ? 'rgba(130, 225, 255, 0.38)' : 'rgba(160, 220, 255, 0.26)'
+        );
+      }
+
+      const shadowP = this._proj(rod.x + footOff * 0.35 + 5, fy + 6, 0);
+      const footP = this._proj(rod.x + footOff, fy, 4);
+      const torsoP = this._proj(rod.x + bodyShift, fy, 20);
+      const headP = this._proj(rod.x + headOff, fy, 31);
+
+      // Soft matte drop shadow on pitch
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
+      ctx.beginPath();
+      ctx.ellipse(shadowP.x, shadowP.y, (hw + 6) * shadowP.s, (hh * 0.92) * shadowP.s, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Active / second-hand selection ring on pitch
+      if (isPlayerActive) {
+        const rg = this._proj(rod.x, fy, 1);
+        const isChargingFwd = rod.state === 'charging';
+        const isChargingBack = rod.state === 'backCharging';
+        const isStop = !!rod.dampening && !isChargingFwd && !isChargingBack;
+        const rPulse = 0.72 + 0.22 * Math.sin(time * 6.5);
+        ctx.strokeStyle = isChargingFwd
+          ? `rgba(255, 152, 48, ${0.75 + rod.charge * 0.25})`
+          : isChargingBack
+            ? `rgba(80, 232, 255, ${0.75 + rod.charge * 0.25})`
+            : isStop
+              ? 'rgba(74, 222, 128, 0.92)'
+              : `rgba(255, 222, 82, ${rPulse})`;
+        ctx.lineWidth = (isChargingFwd || isChargingBack || isStop) ? 3 : 2.6;
+        ctx.beginPath();
+        ctx.ellipse(rg.x, rg.y, (hw + 10) * rg.s, (hh + 5) * rg.s, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      } else if (isSecondHand) {
+        const rg = this._proj(rod.x, fy, 1);
+        ctx.strokeStyle = 'rgba(45, 212, 191, 0.78)';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.ellipse(rg.x, rg.y, (hw + 8.5) * rg.s, (hh + 4.5) * rg.s, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      const cDark = isBlue ? '#154296' : '#9c280d';
+
+      // Matte rectangular foosball foot
+      const fw = (22 + Math.abs(Math.sin(angle)) * 12) * footP.s;
+      const fh = (hh * 1.05) * footP.s;
+      ctx.fillStyle = cDark;
+      this._roundRect(ctx, footP.x - fw / 2, footP.y - fh / 2, fw, fh, 4.5 * footP.s);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.28)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      // Matte molded torso (cached gradient scaled by perspective!)
+      ctx.save();
+      ctx.translate(torsoP.x, torsoP.y);
+      ctx.scale(torsoP.s, torsoP.s);
+      ctx.fillStyle = isBlue ? this._torsoGrads.blueMatte : this._torsoGrads.redMatte;
+      this._roundRect(ctx, -hw, -hh, hw * 2, hh * 2, 8);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.30)';
+      ctx.lineWidth = 1.3;
+      ctx.stroke();
+      ctx.restore();
+
+      // Matte monochrome head (cached radial gradient scaled by perspective!)
+      ctx.save();
+      ctx.translate(headP.x, headP.y);
+      ctx.scale(headP.s, headP.s);
+      ctx.fillStyle = isBlue ? this._headGrads.blueMatte : this._headGrads.redMatte;
+      ctx.beginPath();
+      ctx.arc(0, 0, 9.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.26)';
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+      ctx.restore();
+
+      ctx.restore();
+    }
+
+    // 5. Charge indicator & Stop badge at projected rod coordinates
+    if (
+      activeRod &&
+      (activeRod.state === 'charging' || activeRod.state === 'backCharging') &&
+      activeRod.charge > 0.04
+    ) {
+      const rp = this._proj(activeRod.x, activeRod.y, 18);
+      this._drawChargeIndicator(ctx, { ...activeRod, x: rp.x, y: rp.y }, time);
+    } else if (activeRod && activeRod.dampening) {
+      const rp = this._proj(activeRod.x, activeRod.y, 18);
+      this._drawStopBadge(ctx, { ...activeRod, x: rp.x, y: rp.y });
+    }
+
+    // 6. Projected particles
+    for (const pt of particles) {
+      if (pt.life <= 0) continue;
+      const alpha = Math.min(1, pt.life / pt.maxLife);
+      const p = this._proj(pt.x, pt.y, 10);
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      if (pt.shape === 'rect') {
+        ctx.translate(p.x, p.y);
+        ctx.rotate(pt.rot);
+        ctx.fillStyle = pt.color;
+        ctx.fillRect(-pt.size * p.s, -pt.size * 0.5 * p.s, pt.size * 2 * p.s, pt.size * p.s);
+      } else if (pt.shape === 'ring') {
+        ctx.strokeStyle = pt.color;
+        ctx.lineWidth = 2.4 * alpha;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, pt.size * p.s * (1.8 - alpha * 0.8), 0, Math.PI * 2);
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = pt.color;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, pt.size * p.s * (0.4 + 0.6 * alpha), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // 7. Projected callouts
+    for (const c of callouts) {
+      const alpha = Math.min(1, (c.life / c.maxLife) * 1.4);
+      const p = this._proj(c.x, c.y, 24);
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      this._drawUprightText(
+        ctx,
+        c.text,
+        p.x,
+        p.y,
         '900 18px Outfit, sans-serif',
         c.color || '#ffe28a',
         'rgba(0, 0, 0, 0.72)',

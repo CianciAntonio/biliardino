@@ -232,6 +232,40 @@ html, body {
   gap: 6px;
 }
 
+.hud-view-switch {
+  display: flex;
+  align-items: center;
+  padding: 2px;
+  gap: 2px;
+  border-radius: 9px;
+  background: rgba(0, 0, 0, 0.34);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  margin-right: 4px;
+}
+
+.hud-view-switch button {
+  border: none;
+  border-radius: 7px;
+  padding: 5px 8px;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--font-ui);
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.hud-view-switch button:hover {
+  color: var(--text-main);
+}
+
+.hud-view-switch button.active {
+  background: linear-gradient(180deg, #f0be67, #c98f32);
+  color: #16120a;
+}
+
 .icon-btn {
   width: 34px;
   height: 34px;
@@ -286,17 +320,14 @@ html, body {
   border-radius: 18px;
   cursor: ns-resize;
   touch-action: none;
-  transform: translateZ(0);
-  will-change: transform;
 }
 
-/* Overlays */
+/* Overlays (solid translucent dark fills avoid per-frame compositor blur over live canvas) */
 .overlay {
   position: absolute;
   inset: 0;
   border-radius: 18px;
-  background: rgba(10, 14, 18, 0.64);
-  backdrop-filter: blur(5px);
+  background: rgba(10, 14, 18, 0.78);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -306,16 +337,14 @@ html, body {
 }
 
 .overlay-start {
-  background: radial-gradient(circle at 50% 50%, rgba(12, 18, 22, 0.42), rgba(8, 12, 16, 0.72));
-  backdrop-filter: blur(3px);
+  background: radial-gradient(circle at 50% 50%, rgba(12, 18, 22, 0.62), rgba(8, 12, 16, 0.84));
 }
 
 .overlay-settings {
   position: fixed;
   border-radius: 0;
   z-index: 50;
-  background: rgba(6, 9, 12, 0.78);
-  backdrop-filter: blur(8px);
+  background: rgba(6, 9, 12, 0.88);
 }
 
 @keyframes fadeIn {
@@ -896,8 +925,7 @@ html, body {
   padding: 10px 20px;
   border-radius: 999px;
   border: 1px solid rgba(255, 224, 102, 0.72);
-  background: rgba(14, 19, 23, 0.9);
-  backdrop-filter: blur(6px);
+  background: rgba(14, 19, 23, 0.94);
   color: #fff6d6;
   font-family: var(--font-ui);
   font-size: 0.92rem;

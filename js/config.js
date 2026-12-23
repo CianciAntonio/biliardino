@@ -133,6 +133,7 @@ export const DEFAULT_SETTINGS = {
   wrapRods: false,
   sound: true,
   graphicsQuality: 'high',    // 'high' | 'performance' (disables heavy shadowBlur for max FPS)
+  tableView: 'classic',       // 'classic' | 'opaco2d' | 'opaco3d'
   difficulty: 'medium',
   targetScore: 5,             // 5..12 goals to win a single game/set
   seriesFormat: 1,            // 1 (Secca) | 3 (Meglio di 3) | 5 (Meglio di 5)
@@ -190,6 +191,9 @@ export function loadSettings() {
       if (typeof parsed.sound === 'boolean') merged.sound = parsed.sound;
       if (parsed.graphicsQuality === 'high' || parsed.graphicsQuality === 'performance') {
         merged.graphicsQuality = parsed.graphicsQuality;
+      }
+      if (parsed.tableView === 'opaco3d' || parsed.tableView === 'opaco2d' || parsed.tableView === 'classic') {
+        merged.tableView = parsed.tableView;
       }
       if (parsed.difficulty in DIFFICULTY_META) merged.difficulty = parsed.difficulty;
       if (typeof parsed.targetScore === 'number' && Number.isInteger(parsed.targetScore)) {
